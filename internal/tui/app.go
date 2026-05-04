@@ -1,0 +1,453 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/bubbles/v2/viewport"
+	"charm.land/lipgloss/v2"
+)
+
+// App is the main Bubbletea V2 model.
+type App struct {
+	peers          []Peer
+	selectedPeer   int
+	state          State
+	messageLog     []Message
+	transfer       *TransferState
+	pairing        *PairingState
+	publicRoomMode PublicRoomMode
+	publicRoomCode string
+	connectionStatus ConnectionStatus
+	viewport       viewport.Model
+	width          int
+	height         int
+	ready          bool
+	input          string
+	showInput      bool
+}
+
+// NewApp creates a new App.
+func NewApp() *App {
+	vp := viewport.New()
+	vp.SoftWrap = true
+
+	return &App{
+		peers:          make([]Peer, 0),
+		messageLog:     make([]Message, 0),
+		viewport:       vp,
+		connectionStatus: StatusDisconnected,
+		state:          StatePeerList,
+	}
+}
+
+// Init implements tea.Model.
+func (a *App) Init() tea.Cmd {
+	return nil
+}
+
+// Update implements tea.Model.
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.width = msg.Width
+		a.height = msg.Height
+		a.ready = true
+		a.viewport.SetWidth(msg.Width)
+		a.viewport.SetHeight(msg.Height - 4)
+		return a, nil
+
+	case tea.KeyPressMsg:
+		return a.handleKey(msg), nil
+	}
+
+	return a, nil
+}
+
+func (a *App) handleKey(msg tea.KeyPressMsg) *App {
+	switch msg.String() {
+	case "ctrl+c", "q":
+		// Quit is handled by tea.Quit in the main loop
+		return a
+
+	case "up":
+		if a.state == StatePeerList && len(a.peers) > 0 {
+			a.selectedPeer = (a.selectedPeer - 1 + len(a.peers)) % len(a.peers)
+		}
+		return a
+
+	case "down":
+		if a.state == StatePeerList && len(a.peers) > 0 {
+			a.selectedPeer = (a.selectedPeer + 1) % len(a.peers)
+		}
+		return a
+
+	case "enter":
+		return a.handleEnter()
+
+	case "esc":
+		return a.handleEsc()
+
+	default:
+		if a.showInput && len(msg.String()) == 1 {
+			a.input += msg.String()
+			return a
+		}
+	}
+
+	return a
+}
+
+func (a *App) handleEnter() *App {
+	switch a.state {
+	case StatePeerList:
+		if len(a.peers) > 0 && a.selectedPeer < len(a.peers) {
+			peer := a.peers[a.selectedPeer]
+			a.addMessage(RoleInfo, "Selected peer: %s (%s)", peer.DisplayName, peer.DeviceName)
+		}
+	case StatePublicRoom:
+		if a.publicRoomCode != "" {
+			a.addMessage(RoleInfo, "Joining room: %s", a.publicRoomCode)
+			a.publicRoomCode = ""
+			a.showInput = false
+		}
+	}
+	return a
+}
+
+func (a *App) handleEsc() *App {
+	if a.showInput {
+		a.input = ""
+		a.showInput = false
+		return a
+	}
+	a.state = StatePeerList
+	return a
+}
+
+// AddPeer adds a discovered peer to the list.
+func (a *App) AddPeer(peer Peer) {
+	a.peers = append(a.peers, peer)
+}
+
+// RemovePeer removes a peer from the list.
+func (a *App) RemovePeer(id string) {
+	for i, p := range a.peers {
+		if p.ID == id {
+			a.peers = append(a.peers[:i], a.peers[i+1:]...)
+			if a.selectedPeer >= len(a.peers) {
+				a.selectedPeer = len(a.peers) - 1
+			}
+			break
+		}
+	}
+}
+
+// SetConnectionStatus updates the connection status.
+func (a *App) SetConnectionStatus(status ConnectionStatus) {
+	a.connectionStatus = status
+}
+
+// SetTransfer sets the active transfer state.
+func (a *App) SetTransfer(t *TransferState) {
+	a.transfer = t
+	a.state = StateTransferProgress
+}
+
+// SetPairing sets the current pairing state.
+func (a *App) SetPairing(p *PairingState) {
+	a.pairing = p
+	a.state = StatePairing
+}
+
+// SetPublicRoomMode sets the public room mode.
+func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
+	a.publicRoomMode = mode
+	a.publicRoomCode = code
+	a.state = StatePublicRoom
+}
+
+// AddMessage adds a message to the log.
+func (a *App) AddMessage(role MessageRole, format string, args ...any) {
+	a.addMessage(role, format, args...)
+}
+
+func (a *App) addMessage(role MessageRole, format string, args ...any) {
+	msg := Message{
+		Role: role,
+		Text: fmt.Sprintf(format, args...),
+		Time: time.Now().Format("15:04:05"),
+	}
+	a.messageLog = append(a.messageLog, msg)
+	a.renderViewport()
+}
+
+func (a *App) renderViewport() {
+	var sb strings.Builder
+	for i, msg := range a.messageLog {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		sb.WriteString(a.renderMessage(msg))
+	}
+	a.viewport.SetContent(sb.String())
+}
+
+func (a *App) renderMessage(msg Message) string {
+	var style lipgloss.Style
+	switch msg.Role {
+	case RoleError:
+		style = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
+	case RolePeerJoined:
+		style = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
+	case RolePeerLeft:
+		style = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	case RoleTransfer:
+		style = lipgloss.NewStyle().Foreground(lipgloss.Color("5"))
+	case RoleSystem:
+		style = lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Italic(true)
+	default:
+		style = lipgloss.NewStyle()
+	}
+
+	return fmt.Sprintf("[%s] %s", msg.Time, style.Render(msg.Text))
+}
+
+// View implements tea.Model.
+func (a *App) View() tea.View {
+	if !a.ready {
+		return tea.NewView("Initializing...")
+	}
+
+	var content string
+
+	switch a.state {
+	case StatePeerList:
+		content = a.viewPeerList()
+	case StatePairing:
+		content = a.viewPairing()
+	case StatePublicRoom:
+		content = a.viewPublicRoom()
+	case StateTransferProgress:
+		content = a.viewTransferProgress()
+	default:
+		content = a.viewPeerList()
+	}
+
+	footer := a.viewFooter()
+	fullContent := content + "\n" + footer
+
+	v := tea.NewView(fullContent)
+	v.AltScreen = true
+	return v
+}
+
+func (a *App) viewPeerList() string {
+	var sb strings.Builder
+
+	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString("\n")
+	sb.WriteString("┌ Discovered Peers ─────────────────────────┐\n")
+
+	if len(a.peers) == 0 {
+		sb.WriteString("│ No peers discovered.                         │\n")
+		sb.WriteString("│ Waiting for peers on the local network...    │\n")
+	} else {
+		for i, peer := range a.peers {
+			line := fmt.Sprintf("│ %s", renderPeerLine(peer, i == a.selectedPeer))
+			sb.WriteString(padLine(line, 42))
+			sb.WriteString("\n")
+		}
+	}
+
+	sb.WriteString("└────────────────────────────────────────────┘\n")
+	sb.WriteString("\n  ↑↓ Navigate  Enter Select  Q Quit")
+
+	return sb.String()
+}
+
+func (a *App) viewPairing() string {
+	var sb strings.Builder
+
+	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString("\n")
+	sb.WriteString("┌ Pairing ───────────────────────────────────┐\n")
+
+	if a.pairing != nil {
+		fmt.Fprintf(&sb, "│ Pair Code: %s                              │\n", a.pairing.PairKey)
+		sb.WriteString("│                                              │\n")
+		sb.WriteString("│  QR Code would be rendered here              │\n")
+		sb.WriteString("│  (ANSI color blocks for phone scanning)      │\n")
+		sb.WriteString("│                                              │\n")
+		sb.WriteString("│  Share this code with the other device       │\n")
+	}
+
+	sb.WriteString("└────────────────────────────────────────────┘\n")
+	sb.WriteString("\n  Esc Cancel")
+
+	return sb.String()
+}
+
+func (a *App) viewPublicRoom() string {
+	var sb strings.Builder
+
+	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString("\n")
+	sb.WriteString("┌ Public Room ───────────────────────────────┐\n")
+
+	if a.publicRoomMode == ModeCreate {
+		sb.WriteString("│ Creating public room...                      │\n")
+	} else {
+		if a.publicRoomCode != "" {
+			fmt.Fprintf(&sb, "│ Joining room: %s                           │\n", a.publicRoomCode)
+		} else {
+			sb.WriteString("│ Enter room code:                             │\n")
+			if a.showInput {
+				fmt.Fprintf(&sb, "│ > %s_                                        │\n", a.input)
+			} else {
+				sb.WriteString("│                                              │\n")
+			}
+		}
+	}
+
+	sb.WriteString("└────────────────────────────────────────────┘\n")
+	sb.WriteString("\n  Enter Confirm  Esc Cancel")
+
+	return sb.String()
+}
+
+func (a *App) viewTransferProgress() string {
+	var sb strings.Builder
+
+	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString("\n")
+	sb.WriteString("┌ File Transfer ─────────────────────────────┐\n")
+
+	if a.transfer != nil {
+		fmt.Fprintf(&sb, "│ Peer: %s%s                              │\n",
+			a.transfer.PeerName, dirSymbol(a.transfer.Direction))
+		fmt.Fprintf(&sb, "│ File: %s%s                          │\n",
+			truncate(a.transfer.FileName, 28), sizeSuffix(a.transfer.TotalSize))
+
+		progress := float64(0)
+		if a.transfer.TotalSize > 0 {
+			sent := a.transfer.BytesSent
+			if a.transfer.Direction == DirRecv {
+				sent = a.transfer.BytesRecv
+			}
+			progress = float64(sent) / float64(a.transfer.TotalSize)
+		}
+
+		bar := renderProgressBar(progress)
+		fmt.Fprintf(&sb, "│ %s %d%%                                 │\n",
+			bar, int(progress*100))
+
+		switch a.transfer.Status {
+		case StatusComplete:
+			sb.WriteString("│ ✓ Transfer complete!                       │\n")
+		case StatusFailed:
+			sb.WriteString("│ ✗ Transfer failed                          │\n")
+		}
+	}
+
+	sb.WriteString("└────────────────────────────────────────────┘\n")
+
+	return sb.String()
+}
+
+func (a *App) viewConnectionStatus() string {
+	var status string
+	switch a.connectionStatus {
+	case StatusConnected:
+		status = "● Connected"
+	case StatusConnecting:
+		status = "○ Connecting..."
+	case StatusReconnecting:
+		status = "◌ Reconnecting..."
+	default:
+		status = "○ Disconnected"
+	}
+	return status
+}
+
+func (a *App) viewFooter() string {
+	return "gopairdrop — Terminal UI for PairDrop"
+}
+
+func renderPeerLine(peer Peer, selected bool) string {
+	name := peer.DisplayName
+	if name == "" {
+		name = "Unknown"
+	}
+	device := peer.DeviceName
+
+	prefix := "  "
+	if selected {
+		prefix = "▸ "
+	}
+
+	rtc := ""
+	if peer.RTCSupported {
+		rtc = " [WebRTC]"
+	}
+
+	return fmt.Sprintf("%s%s (%s)%s", prefix, name, device, rtc)
+}
+
+func padLine(line string, target int) string {
+	if len(line) >= target {
+		return line
+	}
+	return line + strings.Repeat(" ", target-len(line))
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max-3] + "..."
+}
+
+func sizeSuffix(bytes int64) string {
+	switch {
+	case bytes < 1024:
+		return fmt.Sprintf("%dB", bytes)
+	case bytes < 1024*1024:
+		return fmt.Sprintf("%.1fKB", float64(bytes)/1024)
+	case bytes < 1024*1024*1024:
+		return fmt.Sprintf("%.1fMB", float64(bytes)/(1024*1024))
+	default:
+		return fmt.Sprintf("%.1fGB", float64(bytes)/(1024*1024*1024))
+	}
+}
+
+func dirSymbol(d TransferDirection) string {
+	if d == DirSend {
+		return " →"
+	}
+	return " ←"
+}
+
+func renderProgressBar(progress float64) string {
+	const width = 20
+	filled := int(progress * width)
+	if filled > width {
+		filled = width
+	}
+	if filled < 0 {
+		filled = 0
+	}
+
+	var sb strings.Builder
+	sb.WriteString("├")
+	for i := 0; i < filled; i++ {
+		sb.WriteString("█")
+	}
+	for i := filled; i < width; i++ {
+		sb.WriteString("░")
+	}
+	sb.WriteString("┤")
+	return sb.String()
+}

@@ -1,0 +1,38 @@
+# Binaries
+bin/
+gopairdrop
+
+# Build artifacts
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary
+*.test
+
+# Coverage
+coverage.out
+
+# Log files
+*.log
+
+# Nix
+result/
+.nix-temp/
+flake.lock
+
+# Go test cache
+__test_cache__/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
