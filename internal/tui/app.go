@@ -27,6 +27,7 @@ type App struct {
 	ready          bool
 	input          string
 	showInput      bool
+	publicRoom     *PublicRoom
 }
 
 // NewApp creates a new App.
@@ -57,10 +58,17 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.ready = true
 		a.viewport.SetWidth(msg.Width)
 		a.viewport.SetHeight(msg.Height - 4)
+		if a.publicRoom != nil {
+			a.publicRoom.width = msg.Width
+			a.publicRoom.height = msg.Height
+		}
 		return a, nil
 
 	case tea.KeyPressMsg:
 		return a.handleKey(msg), nil
+
+	case PublicRoomMsg:
+		return a.handlePublicRoomMsg(msg), nil
 	}
 
 	return a, nil
@@ -127,6 +135,29 @@ func (a *App) handleEsc() *App {
 	return a
 }
 
+// handlePublicRoomMsg routes public room events from the client.
+func (a *App) handlePublicRoomMsg(msg PublicRoomMsg) *App {
+	if a.publicRoom == nil {
+		return a
+	}
+
+	if msg.RoomCreated != nil {
+		a.publicRoom.SetRoomCode(msg.RoomCreated.RoomCode)
+		a.addMessage(RoleInfo, "Public room created: %s", msg.RoomCreated.RoomCode)
+	}
+	if msg.RoomJoined != nil {
+		a.publicRoom.SetRoomCode(msg.RoomJoined.RoomCode)
+		a.addMessage(RoleInfo, "Joined room: %s", msg.RoomJoined.RoomCode)
+	}
+	if msg.RoomLeft != nil {
+		a.addMessage(RoleSystem, "Left the room")
+	}
+	if msg.RoomIDInvalid != nil {
+		a.addMessage(RoleError, "Invalid room code: %s", msg.RoomIDInvalid.RoomCode)
+	}
+	return a
+}
+
 // AddPeer adds a discovered peer to the list.
 func (a *App) AddPeer(peer Peer) {
 	a.peers = append(a.peers, peer)
@@ -167,6 +198,29 @@ func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 	a.publicRoomMode = mode
 	a.publicRoomCode = code
 	a.state = StatePublicRoom
+
+	if a.publicRoom == nil {
+		a.publicRoom = NewPublicRoom()
+		a.publicRoom.OnClose = func() {
+			a.state = StatePeerList
+			a.publicRoom = nil
+		}
+		a.publicRoom.OnLeave = func() {
+			a.state = StatePeerList
+			a.publicRoom = nil
+		}
+		a.publicRoom.OnJoin = func(roomCode string) {
+			a.addMessage(RoleInfo, "Joining room: %s", roomCode)
+			a.publicRoomCode = roomCode
+			a.publicRoom.SetJoinMode()
+		}
+	}
+
+	if mode == ModeCreate {
+		a.publicRoom.SetJoinMode()
+	} else {
+		a.publicRoom.SetJoinMode()
+	}
 }
 
 // AddMessage adds a message to the log.
@@ -229,7 +283,11 @@ func (a *App) View() tea.View {
 	case StatePairing:
 		content = a.viewPairing()
 	case StatePublicRoom:
-		content = a.viewPublicRoom()
+		if a.publicRoom != nil {
+			content = a.publicRoom.View()
+		} else {
+			content = a.viewPublicRoom()
+		}
 	case StateTransferProgress:
 		content = a.viewTransferProgress()
 	default:

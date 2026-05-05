@@ -61,7 +61,7 @@ const (
 
 // PairingState tracks the current pairing flow.
 type PairingState struct {
-	PairKey string
+	PairKey    string
 	RoomSecret string
 }
 
