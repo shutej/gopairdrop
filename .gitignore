@@ -20,6 +20,7 @@ coverage.out
 
 # Nix
 result/
+.direnv/
 .nix-temp/
 flake.lock
 
@@ -36,3 +37,7 @@ __test_cache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Vibes
+.opencode/
+.pi/
