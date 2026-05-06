@@ -1,0 +1,257 @@
+package pairdrop
+
+import (
+	"log/slog"
+	"sync"
+
+	"github.com/gopairdrop/gopairdrop/internal/webrtc"
+)
+
+// SignalingClient is the subset of Client methods used by PeerManager to relay
+// WebRTC signaling messages through the PairDrop WebSocket server.
+type SignalingClient interface {
+	SendSignal(to, roomType, roomID string, sdp *SessionDescription, ice *ICECandidate) error
+}
+
+// PeerConn tracks a WebRTC connection to a single peer.
+type PeerConn struct {
+	Conn     *webrtc.Connection
+	PeerID   string
+	RoomType string
+	RoomID   string
+}
+
+// PeerManager manages WebRTC connections to discovered peers.
+type PeerManager struct {
+	mu     sync.Mutex
+	peers  map[string]*PeerConn
+	client SignalingClient
+	rtcCfg webrtc.Config
+	logger *slog.Logger
+
+	// OnDataReceived is called when data arrives on a peer's data channel.
+	OnDataReceived func(peerID string, data []byte)
+	// OnPeerConnected is called when a peer's data channel opens.
+	OnPeerConnected func(peerID string)
+	// OnPeerDisconnected is called when a peer's connection closes.
+	OnPeerDisconnected func(peerID string)
+}
+
+// NewPeerManager creates a new PeerManager.
+func NewPeerManager(client SignalingClient, logger *slog.Logger) *PeerManager {
+	return &PeerManager{
+		peers:  make(map[string]*PeerConn),
+		client: client,
+		logger: logger,
+	}
+}
+
+// SetRTCConfig updates the ICE server configuration used for new connections.
+func (pm *PeerManager) SetRTCConfig(cfg webrtc.Config) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	pm.rtcCfg = cfg
+}
+
+// ConnectToPeer creates a WebRTC connection and sends an SDP offer to a peer
+// via the PairDrop signaling relay. This makes the CLI visible to browser peers.
+func (pm *PeerManager) ConnectToPeer(peerID, roomType, roomID string) {
+	pm.mu.Lock()
+	if _, exists := pm.peers[peerID]; exists {
+		pm.mu.Unlock()
+		return
+	}
+	cfg := pm.rtcCfg
+	pm.mu.Unlock()
+
+	conn := webrtc.NewConnection(cfg, pm.logger)
+	if conn == nil {
+		pm.logger.Warn("failed to create WebRTC connection", "peer", peerID)
+		return
+	}
+
+	pc := &PeerConn{
+		Conn:     conn,
+		PeerID:   peerID,
+		RoomType: roomType,
+		RoomID:   roomID,
+	}
+
+	pm.mu.Lock()
+	pm.peers[peerID] = pc
+	pm.mu.Unlock()
+
+	pm.wireConnection(conn, peerID, roomType, roomID)
+
+	// Create data channel and SDP offer.
+	if err := conn.CreateDataChannel("data-channel"); err != nil {
+		pm.logger.Warn("failed to create data channel", "peer", peerID, "error", err)
+		conn.Close()
+		return
+	}
+
+	sdp, err := conn.CreateOffer()
+	if err != nil {
+		pm.logger.Warn("failed to create offer", "peer", peerID, "error", err)
+		conn.Close()
+		return
+	}
+
+	// Send the SDP offer to the peer via the signaling server.
+	if err := pm.client.SendSignal(peerID, roomType, roomID, &SessionDescription{
+		Type: "offer",
+		SDP:  sdp,
+	}, nil); err != nil {
+		pm.logger.Warn("failed to send signal", "peer", peerID, "error", err)
+	}
+}
+
+// HandleSignal processes incoming WebRTC signals (SDP answers, ICE candidates).
+func (pm *PeerManager) HandleSignal(sig Signal) {
+	senderID := ""
+	if sig.Sender != nil {
+		senderID = sig.Sender.ID
+	}
+	if senderID == "" {
+		return
+	}
+
+	pm.mu.Lock()
+	pc, exists := pm.peers[senderID]
+	pm.mu.Unlock()
+
+	if !exists {
+		// Incoming signal from unknown peer — they are the caller.
+		// Create a connection to answer their offer.
+		conn := webrtc.NewConnection(pm.rtcCfg, pm.logger)
+		if conn == nil {
+			return
+		}
+
+		roomType := sig.RoomType
+		roomID := sig.RoomID
+
+		pc = &PeerConn{
+			Conn:     conn,
+			PeerID:   senderID,
+			RoomType: roomType,
+			RoomID:   roomID,
+		}
+
+		pm.mu.Lock()
+		pm.peers[senderID] = pc
+		pm.mu.Unlock()
+
+		pm.wireConnection(conn, senderID, roomType, roomID)
+	}
+
+	// Process the signal.
+	if sig.SDP != nil {
+		if err := pc.Conn.SetRemoteDescription(sig.SDP.SDP, sig.SDP.Type); err != nil {
+			pm.logger.Warn("failed to set remote description", "peer", senderID, "error", err)
+			return
+		}
+
+		if sig.SDP.Type == "offer" {
+			// Create and send an answer.
+			answer, err := pc.Conn.CreateAnswer()
+			if err != nil {
+				pm.logger.Warn("failed to create answer", "peer", senderID, "error", err)
+				return
+			}
+			_ = pm.client.SendSignal(senderID, pc.RoomType, pc.RoomID, &SessionDescription{
+				Type: "answer",
+				SDP:  answer,
+			}, nil)
+		}
+	}
+
+	if sig.ICE != nil {
+		if err := pc.Conn.AddICECandidate(sig.ICE.Candidate, sig.ICE.SDPMid, sig.ICE.SDPMLineIndex); err != nil {
+			pm.logger.Warn("failed to add ICE candidate", "peer", senderID, "error", err)
+		}
+	}
+}
+
+// RemovePeer cleans up the connection for a peer that left.
+func (pm *PeerManager) RemovePeer(peerID string) {
+	pm.mu.Lock()
+	pc, exists := pm.peers[peerID]
+	if exists {
+		delete(pm.peers, peerID)
+	}
+	pm.mu.Unlock()
+
+	if exists && pc.Conn != nil {
+		pc.Conn.Close()
+	}
+}
+
+// Close closes all peer connections.
+func (pm *PeerManager) Close() {
+	pm.mu.Lock()
+	peers := make(map[string]*PeerConn, len(pm.peers))
+	for k, v := range pm.peers {
+		peers[k] = v
+	}
+	pm.peers = make(map[string]*PeerConn)
+	pm.mu.Unlock()
+
+	for _, pc := range peers {
+		if pc.Conn != nil {
+			pc.Conn.Close()
+		}
+	}
+}
+
+// PeerIDs returns a snapshot of connected peer IDs.
+func (pm *PeerManager) PeerIDs() []string {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+
+	ids := make([]string, 0, len(pm.peers))
+	for id := range pm.peers {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// wireConnection sets up ICE candidate relay, data channel, and close handlers
+// for a WebRTC connection.
+func (pm *PeerManager) wireConnection(conn *webrtc.Connection, peerID, roomType, roomID string) {
+	conn.SetICECandidateHandler(func(candidate, mid string, mLineIndex uint16) {
+		_ = pm.client.SendSignal(peerID, roomType, roomID, nil, &ICECandidate{
+			Candidate:     candidate,
+			SDPMid:        mid,
+			SDPMLineIndex: mLineIndex,
+		})
+	})
+
+	conn.SetHandler(func(data []byte) {
+		if pm.OnDataReceived != nil {
+			pm.OnDataReceived(peerID, data)
+		}
+	})
+
+	conn.SetCloseHandler(func() {
+		pm.mu.Lock()
+		delete(pm.peers, peerID)
+		pm.mu.Unlock()
+		if pm.OnPeerDisconnected != nil {
+			pm.OnPeerDisconnected(peerID)
+		}
+	})
+}
+
+// RTCConfigFromWSConfig converts the server's WSConfig into a webrtc.Config.
+func RTCConfigFromWSConfig(ws WSConfig) webrtc.Config {
+	iceServers := make([]webrtc.ICEServer, len(ws.WSConfig.RTCConfig.ICEServers))
+	for i, s := range ws.WSConfig.RTCConfig.ICEServers {
+		iceServers[i] = webrtc.ICEServer{
+			URL:        s.URL,
+			Username:   s.Username,
+			Credential: s.Credential,
+		}
+	}
+	return webrtc.Config{RTCServers: iceServers}
+}

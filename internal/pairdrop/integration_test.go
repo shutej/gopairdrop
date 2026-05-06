@@ -387,12 +387,8 @@ func TestIntegration_WebRTCDataChannel(t *testing.T) {
 
 	// --- WebRTC connection setup using real STUN/TURN from pairdrop.net ---
 
-	iceConfigA := webrtc.Config{
-		RTCServers: convertICEServers(wsConfigA.WSConfig.RTCConfig.ICEServers),
-	}
-	iceConfigB := webrtc.Config{
-		RTCServers: convertICEServers(wsConfigB.WSConfig.RTCConfig.ICEServers),
-	}
+	iceConfigA := RTCConfigFromWSConfig(*wsConfigA)
+	iceConfigB := RTCConfigFromWSConfig(*wsConfigB)
 
 	t.Logf("ICE servers A: %+v", iceConfigA.RTCServers)
 	t.Logf("ICE servers B: %+v", iceConfigB.RTCServers)
@@ -623,12 +619,8 @@ func TestIntegration_FileTransfer(t *testing.T) {
 
 	// --- WebRTC connection setup ---
 
-	iceConfigA := webrtc.Config{
-		RTCServers: convertICEServers(wsConfigA.WSConfig.RTCConfig.ICEServers),
-	}
-	iceConfigB := webrtc.Config{
-		RTCServers: convertICEServers(wsConfigB.WSConfig.RTCConfig.ICEServers),
-	}
+	iceConfigA := RTCConfigFromWSConfig(*wsConfigA)
+	iceConfigB := RTCConfigFromWSConfig(*wsConfigB)
 
 	connA := webrtc.NewConnection(iceConfigA, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	if connA == nil {
@@ -781,15 +773,6 @@ func TestIntegration_FileTransfer(t *testing.T) {
 
 	t.Logf("file transfer complete: %d bytes transferred, hash=%x", len(receivedData), receivedHash)
 }
-// convertICEServers converts pairdrop ICEServer to webrtc ICEServer.
-func convertICEServers(servers []ICEServer) []webrtc.ICEServer {
-	result := make([]webrtc.ICEServer, len(servers))
-	for i, s := range servers {
-		result[i] = webrtc.ICEServer{URL: s.URL, Username: s.Username, Credential: s.Credential}
-	}
-	return result
-}
-
 // deref returns the value of a pointer, or empty string if nil.
 func deref(s *string) string {
 	if s == nil {

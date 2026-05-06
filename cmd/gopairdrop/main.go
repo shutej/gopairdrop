@@ -28,7 +28,7 @@ func main() {
 	}
 	defer client.Close()
 
-	go bridgeEvents(app, client)
+	go bridgeEvents(app, client, logger)
 
 	p := tea.NewProgram(app)
 	if _, err := p.Run(); err != nil {
@@ -37,8 +37,20 @@ func main() {
 	}
 }
 
-func bridgeEvents(app *tui.App, client *pairdrop.Client) {
+func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
 	events := client.Events()
+	pm := pairdrop.NewPeerManager(client, logger)
+	defer pm.Close()
+
+	// Consume ws-config to get ICE server configuration.
+	select {
+	case cfg := <-events.WSConfig:
+		pm.SetRTCConfig(pairdrop.RTCConfigFromWSConfig(cfg))
+	case <-events.Close:
+		return
+	case <-events.Error:
+		return
+	}
 
 	for {
 		select {
@@ -71,6 +83,7 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client) {
 
 		case pl := <-events.PeerLeft:
 			app.Send(tui.PeerLeftMsg{PeerID: pl.PeerID})
+			pm.RemovePeer(pl.PeerID)
 
 		case ps := <-events.Peers:
 			peers := make([]tui.Peer, len(ps.Peers))
@@ -83,6 +96,17 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client) {
 				}
 			}
 			app.Send(tui.PeersMsg{Peers: peers})
+
+			// We are the caller for peers already in the room.
+			// Initiate WebRTC connections so they can see us.
+			for _, p := range ps.Peers {
+				if p.RTCSupported {
+					go pm.ConnectToPeer(p.ID, ps.RoomType, ps.RoomID)
+				}
+			}
+
+		case sig := <-events.Signal:
+			pm.HandleSignal(sig)
 
 		case rc := <-events.PublicRoomCreated:
 			app.Send(tui.PublicRoomMsg{
