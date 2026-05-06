@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime"
 	"sync"
 	"time"
 
@@ -147,7 +148,10 @@ func (c *Client) Connect() error {
 		HandshakeTimeout: 10 * time.Second,
 	}
 
-	conn, _, err := dialer.Dial(serverURL.String(), http.Header{})
+	headers := http.Header{}
+	headers.Set("User-Agent", userAgent())
+
+	conn, _, err := dialer.Dial(serverURL.String(), headers)
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
@@ -158,6 +162,22 @@ func (c *Client) Connect() error {
 	go c.readLoop()
 
 	return nil
+}
+
+// userAgent returns a User-Agent string that ua-parser-js on the PairDrop
+// server can parse into a meaningful OS and browser name. Without this, the
+// server produces the literal string "undefined" as the device name.
+func userAgent() string {
+	var platform string
+	switch runtime.GOOS {
+	case "darwin":
+		platform = "Macintosh; Intel Mac OS X 10_15_7"
+	case "windows":
+		platform = "Windows NT 10.0; Win64; x64"
+	default:
+		platform = "X11; Linux " + runtime.GOARCH
+	}
+	return "Mozilla/5.0 (" + platform + ") gopairdrop/1.0"
 }
 
 // Close closes the WebSocket connection.
