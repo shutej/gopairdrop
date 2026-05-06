@@ -94,7 +94,24 @@ main_switch:
 		return a, nil
 
 	case tea.KeyPressMsg:
-		return a.handleKey(msg), nil
+		// Handle esc for popover before delegation
+		if a.popoverVisible && msg.String() == "esc" {
+			a.hideRoomPopover()
+			return a, nil
+		}
+		// Delegate to popover if visible
+		if a.popoverVisible && a.roomPopover != nil {
+			var cmd tea.Cmd
+			a.roomPopover, cmd = a.roomPopover.Update(msg)
+			return a, cmd
+		}
+		// Delegate to publicRoom if in public room state
+		if a.state == StatePublicRoom && a.publicRoom != nil {
+			var cmd tea.Cmd
+			a.publicRoom, cmd = a.publicRoom.Update(msg)
+			return a, cmd
+		}
+		return a.handleKey(msg)
 
 	case PublicRoomMsg:
 		return a.handlePublicRoomMsg(msg), nil
@@ -122,7 +139,7 @@ func (a *App) msgReader() tea.Cmd {
 	}
 }
 
-func (a *App) handleKey(msg tea.KeyPressMsg) *App {
+func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 	// Display name edit mode takes priority
 	if a.statusLine.EditMode {
 		switch msg.String() {
@@ -133,74 +150,83 @@ func (a *App) handleKey(msg tea.KeyPressMsg) *App {
 		default:
 			if len(msg.String()) == 1 {
 				a.input += msg.String()
-				return a
+				return a, nil
 			}
 		}
-		return a
+		return a, nil
 	}
 
 	switch msg.String() {
 	case "ctrl+c", "q":
-		// Quit is handled by tea.Quit in the main loop
-		return a
+		return a, func() tea.Msg { return tea.Quit() }
+
+	case "j":
+		if !a.popoverVisible {
+			a.showRoomPopover()
+		}
+		return a, nil
+
+	case "esc":
+		if a.popoverVisible {
+			a.hideRoomPopover()
+			return a, nil
+		}
+		return a.handleEsc()
 
 	case "up":
 		if a.state == StatePeerList && len(a.peers) > 0 {
 			a.selectedPeer = (a.selectedPeer - 1 + len(a.peers)) % len(a.peers)
 		}
-		return a
+		return a, nil
 
 	case "down":
 		if a.state == StatePeerList && len(a.peers) > 0 {
 			a.selectedPeer = (a.selectedPeer + 1) % len(a.peers)
 		}
-		return a
+		return a, nil
 
 	case "enter":
 		return a.handleEnter()
 
-	case "esc":
-		return a.handleEsc()
-
 	default:
 		if a.showInput && len(msg.String()) == 1 {
 			a.input += msg.String()
-			return a
+			return a, nil
 		}
 	}
 
-	return a
+	return a, nil
 }
 
 // handleDisplayNameEdit handles keys when in display name edit mode.
-func (a *App) handleDisplayNameEdit(msg tea.KeyPressMsg) *App {
-	return a // handled inline in handleKey
+func (a *App) handleDisplayNameEdit(msg tea.KeyPressMsg) (*App, tea.Cmd) {
+	return a, nil // handled inline in handleKey
 }
 
 // handleDisplayNameEnter confirms the display name edit.
-func (a *App) handleDisplayNameEnter() *App {
+func (a *App) handleDisplayNameEnter() (*App, tea.Cmd) {
 	newName := strings.TrimSpace(a.input)
 	if newName == "" {
 		a.addMessage(RoleError, "Display name cannot be empty")
 		a.input = ""
 		a.statusLine.EditMode = false
-		return a
+		return a, nil
 	}
 	a.statusLine.DisplayName = newName
 	a.selfDisplayName = newName
 	a.input = ""
 	a.statusLine.EditMode = false
-	return a
+	return a, nil
 }
 
 // handleDisplayNameEsc cancels the display name edit.
-func (a *App) handleDisplayNameEsc() *App {
+func (a *App) handleDisplayNameEsc() (*App, tea.Cmd) {
 	a.input = ""
 	a.statusLine.EditMode = false
-	return a
+	return a, nil
 }
 
-func (a *App) handleEnter() *App {
+func (a *App) handleEnter() (*App, tea.Cmd) {
 	switch a.state {
 	case StatePeerList:
 		if len(a.peers) > 0 && a.selectedPeer < len(a.peers) {
@@ -214,17 +240,17 @@ func (a *App) handleEnter() *App {
 			a.showInput = false
 		}
 	}
-	return a
+	return a, nil
 }
 
-func (a *App) handleEsc() *App {
+func (a *App) handleEsc() (*App, tea.Cmd) {
 	if a.showInput {
 		a.input = ""
 		a.showInput = false
-		return a
+		return a, nil
 	}
 	a.state = StatePeerList
-	return a
+	return a, nil
 }
 
 // handlePublicRoomMsg routes public room events from the client.
