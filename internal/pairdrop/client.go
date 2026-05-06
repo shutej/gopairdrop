@@ -156,7 +156,6 @@ func (c *Client) Connect() error {
 	c.logger.Info("connected to PairDrop server", "url", serverURL.String())
 
 	go c.readLoop()
-	go c.keepAliveLoop()
 
 	return nil
 }
@@ -397,6 +396,11 @@ func (c *Client) readLoop() {
 
 func (c *Client) dispatch(msg any) {
 	switch m := msg.(type) {
+	case *Ping:
+		if err := c.Send(Pong{Type: MessagePong}); err != nil {
+			c.logger.Warn("failed to send pong", "error", err)
+		}
+		return
 	case *WSConfig:
 		select {
 		case c.events.WSConfig <- *m:
@@ -510,59 +514,6 @@ func (c *Client) dispatch(msg any) {
 	}
 }
 
-func (c *Client) keepAliveLoop() {
-	const (
-		pingInterval = 1 * time.Second
-		pongTimeout  = 10 * time.Second
-		maxMissed    = 10
-	)
-
-	ticker := time.NewTicker(pingInterval)
-	defer ticker.Stop()
-
-	missedPongs := 0
-	var lastPongTime time.Time
-
-	c.conn.SetPongHandler(func(string) error {
-		missedPongs = 0
-		lastPongTime = time.Now()
-		return nil
-	})
-
-	for {
-		select {
-		case <-c.ctx.Done():
-			return
-		case <-ticker.C:
-			c.mu.Lock()
-			if c.closed {
-				c.mu.Unlock()
-				return
-			}
-			err := c.conn.WriteMessage(websocket.PingMessage, nil)
-			c.mu.Unlock()
-
-			if err != nil {
-				select {
-				case c.events.Error <- fmt.Errorf("ping: %w", err):
-				default:
-				}
-				return
-			}
-
-			if time.Since(lastPongTime) > pongTimeout {
-				missedPongs++
-				if missedPongs >= maxMissed {
-					select {
-					case c.events.Error <- fmt.Errorf("connection lost: %d consecutive pongs missed", maxMissed):
-					default:
-					}
-					return
-				}
-			}
-		}
-	}
-}
 
 func computePeerIDHash(peerID string) string {
 	const serverSecret = "pairdrop-server-secret"

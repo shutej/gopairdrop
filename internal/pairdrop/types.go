@@ -333,6 +333,16 @@ type DisplayNameChanged struct {
 	DisplayName string      `json:"displayName"`
 }
 
+// Ping is the server's keep-alive ping (application-level, not WebSocket-level).
+type Ping struct {
+	Type MessageType `json:"type"`
+}
+
+// Pong is the client's keep-alive response to a server ping.
+type Pong struct {
+	Type MessageType `json:"type"`
+}
+
 // Disconnect signals client disconnection.
 type Disconnect struct {
 	Type MessageType `json:"type"`
@@ -424,6 +434,8 @@ func ParseMessage(data []byte) (any, error) {
 		msg = &Text{}
 	case MessageDisplayNameChanged:
 		msg = &DisplayNameChanged{}
+	case MessagePing:
+		msg = &Ping{}
 	case MessageDisconnect:
 		msg = &Disconnect{}
 	default:
