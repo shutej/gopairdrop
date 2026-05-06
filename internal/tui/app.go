@@ -65,16 +65,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	for {
 		select {
 		case m := <-a.msgCh:
-			switch msg := m.(type) {
-			case DisplayNameMsg:
-				a.statusLine.DisplayName = msg.DisplayName
-				a.statusLine.DeviceName = msg.DeviceName
-				a.selfDisplayName = msg.DisplayName
-				a.selfDeviceName = msg.DeviceName
-			case DisplayNameChangedMsg:
-				a.statusLine.DisplayName = msg.DisplayName
-				a.selfDisplayName = msg.DisplayName
-			}
+			a.handleChannelMsg(m)
 		default:
 			goto main_switch
 		}
@@ -114,22 +105,64 @@ main_switch:
 		return a.handleKey(msg)
 
 	case PublicRoomMsg:
-		return a.handlePublicRoomMsg(msg), nil
+		return a.handlePublicRoomMsg(msg), a.msgReader()
 
 	case DisplayNameMsg:
 		a.statusLine.DisplayName = msg.DisplayName
 		a.statusLine.DeviceName = msg.DeviceName
 		a.selfDisplayName = msg.DisplayName
 		a.selfDeviceName = msg.DeviceName
-		return a, nil
+		return a, a.msgReader()
 
 	case DisplayNameChangedMsg:
 		a.statusLine.DisplayName = msg.DisplayName
 		a.selfDisplayName = msg.DisplayName
-		return a, nil
+		return a, a.msgReader()
+
+	case ConnectionStatusMsg:
+		a.SetConnectionStatus(msg.Status)
+		return a, a.msgReader()
+
+	case PeerJoinedMsg:
+		a.AddPeer(msg.Peer)
+		return a, a.msgReader()
+
+	case PeerLeftMsg:
+		a.RemovePeer(msg.PeerID)
+		return a, a.msgReader()
+
+	case PeersMsg:
+		a.peers = msg.Peers
+		a.selectedPeer = 0
+		return a, a.msgReader()
 	}
 
 	return a, nil
+}
+
+// handleChannelMsg processes a message received from the internal channel during drain.
+func (a *App) handleChannelMsg(m tea.Msg) {
+	switch msg := m.(type) {
+	case DisplayNameMsg:
+		a.statusLine.DisplayName = msg.DisplayName
+		a.statusLine.DeviceName = msg.DeviceName
+		a.selfDisplayName = msg.DisplayName
+		a.selfDeviceName = msg.DeviceName
+	case DisplayNameChangedMsg:
+		a.statusLine.DisplayName = msg.DisplayName
+		a.selfDisplayName = msg.DisplayName
+	case ConnectionStatusMsg:
+		a.SetConnectionStatus(msg.Status)
+	case PeerJoinedMsg:
+		a.AddPeer(msg.Peer)
+	case PeerLeftMsg:
+		a.RemovePeer(msg.PeerID)
+	case PeersMsg:
+		a.peers = msg.Peers
+		a.selectedPeer = 0
+	case PublicRoomMsg:
+		a.handlePublicRoomMsg(msg)
+	}
 }
 
 // msgReader reads from the message channel and sends messages to the program.

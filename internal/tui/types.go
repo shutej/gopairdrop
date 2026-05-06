@@ -123,3 +123,23 @@ type DisplayNameMsg struct {
 type DisplayNameChangedMsg struct {
 	DisplayName string
 }
+
+// ConnectionStatusMsg is a bubbletea message for connection status changes.
+type ConnectionStatusMsg struct {
+	Status ConnectionStatus
+}
+
+// PeerJoinedMsg is a bubbletea message when a peer joins.
+type PeerJoinedMsg struct {
+	Peer Peer
+}
+
+// PeerLeftMsg is a bubbletea message when a peer leaves.
+type PeerLeftMsg struct {
+	PeerID string
+}
+
+// PeersMsg is a bubbletea message with the full peer list.
+type PeersMsg struct {
+	Peers []Peer
+}

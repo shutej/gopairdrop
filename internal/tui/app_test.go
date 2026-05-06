@@ -637,10 +637,7 @@ func TestDisplayNameMsg_HandlesMessage(t *testing.T) {
 	a.statusLine.DeviceName = ""
 
 	msg := DisplayNameMsg{DisplayName: "TestUser", DeviceName: "MacBook"}
-	model, err := a.Update(msg)
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
+	model, _ := a.Update(msg)
 	a = model.(*App)
 	if a.statusLine.DisplayName != "TestUser" {
 		t.Errorf("expected 'TestUser', got %q", a.statusLine.DisplayName)
@@ -658,10 +655,7 @@ func TestDisplayNameChangedMsg_HandlesMessage(t *testing.T) {
 	a.statusLine.DisplayName = "OldName"
 
 	msg := DisplayNameChangedMsg{DisplayName: "NewName"}
-	model, err := a.Update(msg)
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
+	model, _ := a.Update(msg)
 	a = model.(*App)
 	if a.statusLine.DisplayName != "NewName" {
 		t.Errorf("expected 'NewName', got %q", a.statusLine.DisplayName)
@@ -676,10 +670,7 @@ func TestPublicRoomMsg_RoomCreated_UpdatesStatusLine(t *testing.T) {
 	msg := PublicRoomMsg{
 		RoomCreated: &RoomCreatedMsg{RoomCode: "xyz99"},
 	}
-	model, err := a.Update(msg)
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
+	model, _ := a.Update(msg)
 	a = model.(*App)
 	if a.statusLine.PublicRoomCode != "xyz99" {
 		t.Errorf("expected 'xyz99', got %q", a.statusLine.PublicRoomCode)
@@ -697,10 +688,7 @@ func TestPublicRoomMsg_RoomLeft_UpdatesStatusLine(t *testing.T) {
 	msg := PublicRoomMsg{
 		RoomLeft: &RoomLeftMsg{},
 	}
-	model, err := a.Update(msg)
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
+	model, _ := a.Update(msg)
 	a = model.(*App)
 	if a.statusLine.PublicRoomCode != "" {
 		t.Errorf("expected empty PublicRoomCode, got %q", a.statusLine.PublicRoomCode)
@@ -954,12 +942,9 @@ func TestIntegration_PublicRoomCreateFlow(t *testing.T) {
 	}
 
 	// Simulate room created
-	model, err := a.Update(PublicRoomMsg{
+	model, _ := a.Update(PublicRoomMsg{
 		RoomCreated: &RoomCreatedMsg{RoomCode: "ABCDE"},
 	})
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
 	a = model.(*App)
 
 	if a.statusLine.PublicRoomCode != "ABCDE" {
@@ -1118,10 +1103,7 @@ func TestJoinCreateRoomCloseFlow(t *testing.T) {
 	msg := PublicRoomMsg{
 		RoomCreated: &RoomCreatedMsg{RoomCode: "ABCDE"},
 	}
-	_, err := a.Update(msg)
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
+	a.Update(msg)
 	if a.statusLine.PublicRoomCode != "ABCDE" {
 		t.Errorf("expected room code ABCDE, got %q", a.statusLine.PublicRoomCode)
 	}
@@ -1143,10 +1125,7 @@ func TestJoinCreateRoomCloseFlow(t *testing.T) {
 	msg = PublicRoomMsg{
 		RoomLeft: &RoomLeftMsg{},
 	}
-	_, err = a.Update(msg)
-	if err != nil {
-		t.Fatalf("Update failed: %v", err)
-	}
+	a.Update(msg)
 	if a.statusLine.PublicRoomCode != "" {
 		t.Errorf("expected empty room code after leave, got %q", a.statusLine.PublicRoomCode)
 	}
