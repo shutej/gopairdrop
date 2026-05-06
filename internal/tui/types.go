@@ -93,3 +93,33 @@ const (
 	StatusConnected
 	StatusReconnecting
 )
+
+// DiscoveryState tracks how the user is discoverable.
+type DiscoveryState int
+
+const (
+	DiscoveryNone DiscoveryState = iota
+	DiscoveryIP
+	DiscoveryPublicRoom
+)
+
+// StatusLineState holds all data for rendering the status line.
+type StatusLineState struct {
+	DisplayName    string
+	DeviceName     string
+	Connection     ConnectionStatus
+	Discovery      DiscoveryState
+	PublicRoomCode string
+	EditMode       bool
+}
+
+// DisplayNameMsg is a bubbletea message for the initial display name from the server.
+type DisplayNameMsg struct {
+	DisplayName string
+	DeviceName  string
+}
+
+// DisplayNameChangedMsg is a bubbletea message for a display name change.
+type DisplayNameChangedMsg struct {
+	DisplayName string
+}

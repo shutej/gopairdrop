@@ -64,3 +64,13 @@ The TUI MUST handle terminal window resize events gracefully.
 - **WHEN** the terminal window is resized
 - **THEN** the TUI redistributes available height among the message list, loader, input editor, and footer components
 - **AND** all rendered text fits within the new dimensions without truncation
+
+## MODIFIED Requirements
+
+### Requirement: Peer List View Layout
+The TUI's peer list view MUST replace the bare connection status indicator with the new status line component above the peer list box.
+
+#### Scenario: Peer list shows status line above peers
+- **WHEN** the TUI is in the peer list state
+- **THEN** the status line is rendered as the first line above the "┌ Discovered Peers ────┐" box
+- **AND** the footer text "gopairdrop — Terminal UI for PairDrop" remains at the bottom

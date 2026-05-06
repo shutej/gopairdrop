@@ -28,6 +28,12 @@ type App struct {
 	input          string
 	showInput      bool
 	publicRoom     *PublicRoom
+	selfDisplayName  string
+	selfDeviceName   string
+	statusLine       StatusLineState
+	popoverVisible   bool
+	roomPopover      *PublicRoom
+	msgCh            chan tea.Msg
 }
 
 // NewApp creates a new App.
@@ -36,21 +42,44 @@ func NewApp() *App {
 	vp.SoftWrap = true
 
 	return &App{
-		peers:          make([]Peer, 0),
-		messageLog:     make([]Message, 0),
-		viewport:       vp,
+		peers:            make([]Peer, 0),
+		messageLog:       make([]Message, 0),
+		viewport:         vp,
 		connectionStatus: StatusDisconnected,
-		state:          StatePeerList,
+		state:            StatePeerList,
+		statusLine: StatusLineState{
+			Connection: StatusDisconnected,
+			Discovery:  DiscoveryNone,
+		},
+		msgCh: make(chan tea.Msg, 64),
 	}
 }
 
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd {
-	return nil
+	return a.msgReader()
 }
-
 // Update implements tea.Model.
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	// Drain all pending messages from the channel first.
+	for {
+		select {
+		case m := <-a.msgCh:
+			switch msg := m.(type) {
+			case DisplayNameMsg:
+				a.statusLine.DisplayName = msg.DisplayName
+				a.statusLine.DeviceName = msg.DeviceName
+				a.selfDisplayName = msg.DisplayName
+				a.selfDeviceName = msg.DeviceName
+			case DisplayNameChangedMsg:
+				a.statusLine.DisplayName = msg.DisplayName
+				a.selfDisplayName = msg.DisplayName
+			}
+		default:
+			goto main_switch
+		}
+	}
+main_switch:
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width = msg.Width
@@ -69,12 +98,47 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case PublicRoomMsg:
 		return a.handlePublicRoomMsg(msg), nil
+
+	case DisplayNameMsg:
+		a.statusLine.DisplayName = msg.DisplayName
+		a.statusLine.DeviceName = msg.DeviceName
+		a.selfDisplayName = msg.DisplayName
+		a.selfDeviceName = msg.DeviceName
+		return a, nil
+
+	case DisplayNameChangedMsg:
+		a.statusLine.DisplayName = msg.DisplayName
+		a.selfDisplayName = msg.DisplayName
+		return a, nil
 	}
 
 	return a, nil
 }
 
+// msgReader reads from the message channel and sends messages to the program.
+func (a *App) msgReader() tea.Cmd {
+	return func() tea.Msg {
+		return <-a.msgCh
+	}
+}
+
 func (a *App) handleKey(msg tea.KeyPressMsg) *App {
+	// Display name edit mode takes priority
+	if a.statusLine.EditMode {
+		switch msg.String() {
+		case "enter":
+			return a.handleDisplayNameEnter()
+		case "esc":
+			return a.handleDisplayNameEsc()
+		default:
+			if len(msg.String()) == 1 {
+				a.input += msg.String()
+				return a
+			}
+		}
+		return a
+	}
+
 	switch msg.String() {
 	case "ctrl+c", "q":
 		// Quit is handled by tea.Quit in the main loop
@@ -108,6 +172,34 @@ func (a *App) handleKey(msg tea.KeyPressMsg) *App {
 	return a
 }
 
+// handleDisplayNameEdit handles keys when in display name edit mode.
+func (a *App) handleDisplayNameEdit(msg tea.KeyPressMsg) *App {
+	return a // handled inline in handleKey
+}
+
+// handleDisplayNameEnter confirms the display name edit.
+func (a *App) handleDisplayNameEnter() *App {
+	newName := strings.TrimSpace(a.input)
+	if newName == "" {
+		a.addMessage(RoleError, "Display name cannot be empty")
+		a.input = ""
+		a.statusLine.EditMode = false
+		return a
+	}
+	a.statusLine.DisplayName = newName
+	a.selfDisplayName = newName
+	a.input = ""
+	a.statusLine.EditMode = false
+	return a
+}
+
+// handleDisplayNameEsc cancels the display name edit.
+func (a *App) handleDisplayNameEsc() *App {
+	a.input = ""
+	a.statusLine.EditMode = false
+	return a
+}
+
 func (a *App) handleEnter() *App {
 	switch a.state {
 	case StatePeerList:
@@ -137,19 +229,34 @@ func (a *App) handleEsc() *App {
 
 // handlePublicRoomMsg routes public room events from the client.
 func (a *App) handlePublicRoomMsg(msg PublicRoomMsg) *App {
-	if a.publicRoom == nil {
-		return a
-	}
-
 	if msg.RoomCreated != nil {
-		a.publicRoom.SetRoomCode(msg.RoomCreated.RoomCode)
+		a.statusLine.PublicRoomCode = msg.RoomCreated.RoomCode
+		a.statusLine.Discovery = DiscoveryPublicRoom
+		if a.publicRoom != nil {
+			a.publicRoom.SetRoomCode(msg.RoomCreated.RoomCode)
+		}
+		if a.roomPopover != nil {
+			a.roomPopover.SetRoomCode(msg.RoomCreated.RoomCode)
+		}
 		a.addMessage(RoleInfo, "Public room created: %s", msg.RoomCreated.RoomCode)
 	}
 	if msg.RoomJoined != nil {
-		a.publicRoom.SetRoomCode(msg.RoomJoined.RoomCode)
+		a.statusLine.PublicRoomCode = msg.RoomJoined.RoomCode
+		a.statusLine.Discovery = DiscoveryPublicRoom
+		if a.publicRoom != nil {
+			a.publicRoom.SetRoomCode(msg.RoomJoined.RoomCode)
+		}
+		if a.roomPopover != nil {
+			a.roomPopover.SetRoomCode(msg.RoomJoined.RoomCode)
+		}
 		a.addMessage(RoleInfo, "Joined room: %s", msg.RoomJoined.RoomCode)
 	}
 	if msg.RoomLeft != nil {
+		a.statusLine.PublicRoomCode = ""
+		a.statusLine.Discovery = DiscoveryIP
+		if a.publicRoom != nil {
+			a.publicRoom.SetJoinMode()
+		}
 		a.addMessage(RoleSystem, "Left the room")
 	}
 	if msg.RoomIDInvalid != nil {
@@ -179,6 +286,7 @@ func (a *App) RemovePeer(id string) {
 // SetConnectionStatus updates the connection status.
 func (a *App) SetConnectionStatus(status ConnectionStatus) {
 	a.connectionStatus = status
+	a.statusLine.Connection = status
 }
 
 // SetTransfer sets the active transfer state.
@@ -197,6 +305,8 @@ func (a *App) SetPairing(p *PairingState) {
 func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 	a.publicRoomMode = mode
 	a.publicRoomCode = code
+	a.statusLine.PublicRoomCode = code
+	a.statusLine.Discovery = DiscoveryPublicRoom
 	a.state = StatePublicRoom
 
 	if a.publicRoom == nil {
@@ -212,6 +322,7 @@ func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 		a.publicRoom.OnJoin = func(roomCode string) {
 			a.addMessage(RoleInfo, "Joining room: %s", roomCode)
 			a.publicRoomCode = roomCode
+			a.statusLine.PublicRoomCode = roomCode
 			a.publicRoom.SetJoinMode()
 		}
 	}
@@ -223,7 +334,42 @@ func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 	}
 }
 
+// showRoomPopover opens the public room popover overlay.
+func (a *App) showRoomPopover() {
+	if a.roomPopover == nil {
+		a.roomPopover = NewPublicRoom()
+	}
+	a.roomPopover.OnClose = func() {
+		a.popoverVisible = false
+	}
+	a.roomPopover.OnLeave = func() {
+		a.popoverVisible = false
+		a.statusLine.PublicRoomCode = ""
+		a.statusLine.Discovery = DiscoveryIP
+	}
+	a.roomPopover.OnJoin = func(roomCode string) {
+		a.statusLine.PublicRoomCode = roomCode
+		a.statusLine.Discovery = DiscoveryPublicRoom
+	}
+	a.roomPopover.SetJoinMode()
+	a.popoverVisible = true
+}
+
+// hideRoomPopover closes the public room popover overlay.
+func (a *App) hideRoomPopover() {
+	a.popoverVisible = false
+}
+
 // AddMessage adds a message to the log.
+
+// Send sends a bubbletea message to the App.
+func (a *App) Send(msg tea.Msg) {
+	select {
+	case a.msgCh <- msg:
+	default:
+	}
+}
+
 func (a *App) AddMessage(role MessageRole, format string, args ...any) {
 	a.addMessage(role, format, args...)
 }
@@ -297,15 +443,107 @@ func (a *App) View() tea.View {
 	footer := a.viewFooter()
 	fullContent := content + "\n" + footer
 
+	if a.popoverVisible && a.roomPopover != nil {
+		popover := a.viewRoomPopover()
+		fullContent = popover + "\n" + fullContent
+	}
+
 	v := tea.NewView(fullContent)
 	v.AltScreen = true
 	return v
 }
 
+// viewStatusLine renders the single-line status bar.
+func (a *App) viewStatusLine() string {
+	displayName := a.statusLine.DisplayName
+	if displayName == "" {
+		displayName = "Unknown"
+	}
+
+	// Truncate display name if needed
+	maxNameLen := 25
+	if len(displayName) > maxNameLen {
+		displayName = displayName[:maxNameLen-3] + "..."
+	}
+
+	var statusText string
+	switch a.statusLine.Connection {
+	case StatusConnected:
+		statusText = "● Visible"
+	case StatusConnecting:
+		statusText = "○ Connecting..."
+	case StatusReconnecting:
+		statusText = "◌ Reconnecting..."
+	default:
+		statusText = "○ Disconnected"
+	}
+
+	var rightText string
+	if a.statusLine.PublicRoomCode != "" {
+		rightText = "Visible in room " + strings.ToUpper(a.statusLine.PublicRoomCode)
+	} else if a.statusLine.Connection == StatusConnected {
+		rightText = "[JOIN...]"
+	}
+
+	if a.statusLine.EditMode {
+		rightText = fmt.Sprintf("> %s_", a.input)
+	}
+
+	return fmt.Sprintf("%s  %s  %s", displayName, statusText, rightText)
+}
+
+// viewRoomPopover renders the public room popover overlay.
+func (a *App) viewRoomPopover() string {
+	if a.roomPopover == nil {
+		return ""
+	}
+
+	// Set fixed dimensions for the popover
+	const popoverWidth = 50
+	const popoverHeight = 20
+
+	a.roomPopover.width = popoverWidth
+	a.roomPopover.height = popoverHeight
+
+	popoverContent := a.roomPopover.View()
+
+	// Build a bordered box
+	var sb strings.Builder
+	lines := strings.Split(popoverContent, "\n")
+
+	// Add top border
+	sb.WriteString("┌")
+	for i := 0; i < popoverWidth; i++ {
+		sb.WriteString("─")
+	}
+	sb.WriteString("┐\n")
+
+	// Add content lines with borders
+	for _, line := range lines {
+		sb.WriteString("│")
+		if len(line) < popoverWidth {
+			sb.WriteString(line)
+			sb.WriteString(strings.Repeat(" ", popoverWidth-len(line)))
+		} else {
+			sb.WriteString(line[:popoverWidth])
+		}
+		sb.WriteString("│\n")
+	}
+
+	// Add bottom border
+	sb.WriteString("└")
+	for i := 0; i < popoverWidth; i++ {
+		sb.WriteString("─")
+	}
+	sb.WriteString("┘")
+
+	return sb.String()
+}
+
 func (a *App) viewPeerList() string {
 	var sb strings.Builder
 
-	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString(a.viewStatusLine())
 	sb.WriteString("\n")
 	sb.WriteString("┌ Discovered Peers ─────────────────────────┐\n")
 
@@ -329,7 +567,7 @@ func (a *App) viewPeerList() string {
 func (a *App) viewPairing() string {
 	var sb strings.Builder
 
-	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString(a.viewStatusLine())
 	sb.WriteString("\n")
 	sb.WriteString("┌ Pairing ───────────────────────────────────┐\n")
 
@@ -351,7 +589,7 @@ func (a *App) viewPairing() string {
 func (a *App) viewPublicRoom() string {
 	var sb strings.Builder
 
-	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString(a.viewStatusLine())
 	sb.WriteString("\n")
 	sb.WriteString("┌ Public Room ───────────────────────────────┐\n")
 
@@ -379,7 +617,7 @@ func (a *App) viewPublicRoom() string {
 func (a *App) viewTransferProgress() string {
 	var sb strings.Builder
 
-	sb.WriteString(a.viewConnectionStatus())
+	sb.WriteString(a.viewStatusLine())
 	sb.WriteString("\n")
 	sb.WriteString("┌ File Transfer ─────────────────────────────┐\n")
 
@@ -413,21 +651,6 @@ func (a *App) viewTransferProgress() string {
 	sb.WriteString("└────────────────────────────────────────────┘\n")
 
 	return sb.String()
-}
-
-func (a *App) viewConnectionStatus() string {
-	var status string
-	switch a.connectionStatus {
-	case StatusConnected:
-		status = "● Connected"
-	case StatusConnecting:
-		status = "○ Connecting..."
-	case StatusReconnecting:
-		status = "◌ Reconnecting..."
-	default:
-		status = "○ Disconnected"
-	}
-	return status
 }
 
 func (a *App) viewFooter() string {

@@ -49,6 +49,7 @@ type ClientEvents struct {
 	PartitionReceived          chan PartitionReceived
 	FilesTransferResponse      chan FilesTransferResponse
 	Text                       chan Text
+	DisplayNameChanged         chan DisplayNameChanged
 	Error                      chan error
 	Close                      chan struct{}
 }
@@ -80,6 +81,7 @@ func defaultEvents() ClientEvents {
 		PartitionReceived:          makeCh[PartitionReceived](),
 		FilesTransferResponse:      makeCh[FilesTransferResponse](),
 		Text:                       makeCh[Text](),
+		DisplayNameChanged:         makeCh[DisplayNameChanged](),
 		Error:                      makeCh[error](),
 		Close:                      makeCh[struct{}](),
 	}
@@ -498,6 +500,11 @@ func (c *Client) dispatch(msg any) {
 	case *Text:
 		select {
 		case c.events.Text <- *m:
+		default:
+		}
+	case *DisplayNameChanged:
+		select {
+		case c.events.DisplayNameChanged <- *m:
 		default:
 		}
 	}

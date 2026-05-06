@@ -439,3 +439,337 @@ func TestApp_HandleKey_Down_NoStateChange(t *testing.T) {
 		t.Errorf("expected state unchanged, got %d", a.state)
 	}
 }
+
+// === Status Line Tests (Task 8.1) ===
+
+func TestViewStatusLine_ConnectedNotInRoom(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "TestUser"
+	a.statusLine.Connection = StatusConnected
+	a.statusLine.Discovery = DiscoveryIP
+
+	result := a.viewStatusLine()
+	if result == "" {
+		t.Fatal("expected non-empty status line")
+	}
+	if !strings.Contains(result, "TestUser") {
+		t.Errorf("expected 'TestUser' in status line, got %q", result)
+	}
+	if !strings.Contains(result, "[JOIN...]") {
+		t.Errorf("expected '[JOIN...]' in status line, got %q", result)
+	}
+}
+
+func TestViewStatusLine_ConnectedInPublicRoom(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "TestUser"
+	a.statusLine.Connection = StatusConnected
+	a.statusLine.Discovery = DiscoveryPublicRoom
+	a.statusLine.PublicRoomCode = "abc12"
+
+	result := a.viewStatusLine()
+	if !strings.Contains(result, "Visible in room ABC12") {
+		t.Errorf("expected 'Visible in room ABC12' in status line, got %q", result)
+	}
+}
+
+func TestViewStatusLine_Disconnected(t *testing.T) {
+	a := NewApp()
+	a.statusLine.Connection = StatusDisconnected
+
+	result := a.viewStatusLine()
+	if !strings.Contains(result, "Disconnected") {
+		t.Errorf("expected 'Disconnected' in status line, got %q", result)
+	}
+}
+
+func TestViewStatusLine_Connecting(t *testing.T) {
+	a := NewApp()
+	a.statusLine.Connection = StatusConnecting
+
+	result := a.viewStatusLine()
+	if !strings.Contains(result, "Connecting") {
+		t.Errorf("expected 'Connecting' in status line, got %q", result)
+	}
+}
+
+func TestViewStatusLine_EmptyDisplayName(t *testing.T) {
+	a := NewApp()
+	a.statusLine.Connection = StatusConnected
+
+	result := a.viewStatusLine()
+	if !strings.Contains(result, "Unknown") {
+		t.Errorf("expected 'Unknown' for empty display name, got %q", result)
+	}
+}
+
+func TestViewStatusLine_Truncation(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "ThisIsAVeryLongDisplayNameThatShouldBeTruncated"
+	a.statusLine.Connection = StatusConnected
+
+	result := a.viewStatusLine()
+	if len(result) > 80 {
+		t.Errorf("status line too long: %d chars", len(result))
+	}
+	if !strings.Contains(result, "...") {
+		t.Error("expected truncated display name with ...")
+	}
+}
+
+func TestViewStatusLine_EditMode(t *testing.T) {
+	a := NewApp()
+	a.statusLine.EditMode = true
+	a.input = "new"
+
+	result := a.viewStatusLine()
+	if !strings.Contains(result, "> new_") {
+		t.Errorf("expected '> new_' in edit mode, got %q", result)
+	}
+}
+
+// === Display Name Validation Tests (Task 8.2) ===
+
+func TestHandleDisplayNameEnter_Valid(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "OldName"
+	a.input = "NewName"
+	a.statusLine.EditMode = true
+
+	a = a.handleDisplayNameEnter()
+
+	if a.statusLine.DisplayName != "NewName" {
+		t.Errorf("expected 'NewName', got %q", a.statusLine.DisplayName)
+	}
+	if a.statusLine.EditMode {
+		t.Error("expected edit mode to be false after confirm")
+	}
+	if a.input != "" {
+		t.Errorf("expected input cleared, got %q", a.input)
+	}
+}
+
+func TestHandleDisplayNameEnter_Empty(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "OldName"
+	a.input = ""
+	a.statusLine.EditMode = true
+
+	a = a.handleDisplayNameEnter()
+
+	if a.statusLine.DisplayName != "OldName" {
+		t.Errorf("expected no change, got %q", a.statusLine.DisplayName)
+	}
+	if a.statusLine.EditMode {
+		t.Error("expected edit mode to be false after empty rejection")
+	}
+	if len(a.messageLog) != 1 || a.messageLog[0].Role != RoleError {
+		t.Error("expected error message for empty name")
+	}
+}
+
+func TestHandleDisplayNameEnter_WhitespaceOnly(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "OldName"
+	a.input = "   "
+	a.statusLine.EditMode = true
+
+	a = a.handleDisplayNameEnter()
+
+	if a.statusLine.DisplayName != "OldName" {
+		t.Errorf("expected no change for whitespace, got %q", a.statusLine.DisplayName)
+	}
+}
+
+func TestHandleDisplayNameEsc(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "OldName"
+	a.input = "NewName"
+	a.statusLine.EditMode = true
+
+	a = a.handleDisplayNameEsc()
+
+	if a.statusLine.DisplayName != "OldName" {
+		t.Errorf("expected no change after escape, got %q", a.statusLine.DisplayName)
+	}
+	if a.input != "" {
+		t.Error("expected input cleared after escape")
+	}
+	if a.statusLine.EditMode {
+		t.Error("expected edit mode to be false after escape")
+	}
+}
+
+// === StatusLineState Field Update Tests (Task 8.3) ===
+
+func TestSetConnectionStatus_UpdatesStatusLine(t *testing.T) {
+	a := NewApp()
+	a.SetConnectionStatus(StatusConnected)
+	if a.statusLine.Connection != StatusConnected {
+		t.Error("expected statusLine.Connection to be StatusConnected")
+	}
+}
+
+func TestDisplayNameMsg_HandlesMessage(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = ""
+	a.statusLine.DeviceName = ""
+
+	msg := DisplayNameMsg{DisplayName: "TestUser", DeviceName: "MacBook"}
+	_, err := a.Update(msg)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if a.statusLine.DisplayName != "TestUser" {
+		t.Errorf("expected 'TestUser', got %q", a.statusLine.DisplayName)
+	}
+	if a.statusLine.DeviceName != "MacBook" {
+		t.Errorf("expected 'MacBook', got %q", a.statusLine.DeviceName)
+	}
+	if a.selfDisplayName != "TestUser" {
+		t.Errorf("expected selfDisplayName 'TestUser', got %q", a.selfDisplayName)
+	}
+}
+
+func TestDisplayNameChangedMsg_HandlesMessage(t *testing.T) {
+	a := NewApp()
+	a.statusLine.DisplayName = "OldName"
+
+	msg := DisplayNameChangedMsg{DisplayName: "NewName"}
+	_, err := a.Update(msg)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if a.statusLine.DisplayName != "NewName" {
+		t.Errorf("expected 'NewName', got %q", a.statusLine.DisplayName)
+	}
+}
+
+func TestPublicRoomMsg_RoomCreated_UpdatesStatusLine(t *testing.T) {
+	a := NewApp()
+	a.statusLine.PublicRoomCode = ""
+	a.statusLine.Discovery = DiscoveryIP
+
+	msg := PublicRoomMsg{
+		RoomCreated: &RoomCreatedMsg{RoomCode: "xyz99"},
+	}
+	_, err := a.Update(msg)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if a.statusLine.PublicRoomCode != "xyz99" {
+		t.Errorf("expected 'xyz99', got %q", a.statusLine.PublicRoomCode)
+	}
+	if a.statusLine.Discovery != DiscoveryPublicRoom {
+		t.Error("expected DiscoveryPublicRoom")
+	}
+}
+
+func TestPublicRoomMsg_RoomLeft_UpdatesStatusLine(t *testing.T) {
+	a := NewApp()
+	a.statusLine.PublicRoomCode = "abc12"
+	a.statusLine.Discovery = DiscoveryPublicRoom
+
+	msg := PublicRoomMsg{
+		RoomLeft: &RoomLeftMsg{},
+	}
+	_, err := a.Update(msg)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if a.statusLine.PublicRoomCode != "" {
+		t.Errorf("expected empty PublicRoomCode, got %q", a.statusLine.PublicRoomCode)
+	}
+	if a.statusLine.Discovery != DiscoveryIP {
+		t.Error("expected DiscoveryIP after room left")
+	}
+}
+
+func TestShowRoomPopover(t *testing.T) {
+	a := NewApp()
+	a.showRoomPopover()
+
+	if !a.popoverVisible {
+		t.Error("expected popoverVisible to be true")
+	}
+	if a.roomPopover == nil {
+		t.Error("expected roomPopover to be initialized")
+	}
+}
+
+func TestHideRoomPopover(t *testing.T) {
+	a := NewApp()
+	a.showRoomPopover()
+	a.hideRoomPopover()
+
+	if a.popoverVisible {
+		t.Error("expected popoverVisible to be false after hide")
+	}
+}
+
+func TestNewApp_InitializesStatusLine(t *testing.T) {
+	a := NewApp()
+	if a.statusLine.Connection != StatusDisconnected {
+		t.Errorf("expected StatusDisconnected, got %d", a.statusLine.Connection)
+	}
+	if a.statusLine.Discovery != DiscoveryNone {
+		t.Errorf("expected DiscoveryNone, got %d", a.statusLine.Discovery)
+	}
+	if a.popoverVisible {
+		t.Error("expected popoverVisible to be false")
+	}
+}
+
+// === Integration Test (Task 8.4) ===
+
+func TestJoinCreateRoomCloseFlow(t *testing.T) {
+	a := NewApp()
+	a.statusLine.Connection = StatusConnected
+	a.statusLine.Discovery = DiscoveryIP
+
+	// Step 1: Show popover (simulates clicking [JOIN...])
+	a.showRoomPopover()
+	if !a.popoverVisible {
+		t.Fatal("expected popover visible after show")
+	}
+
+	// Step 2: Simulate room created event (auto-create on JOIN...)
+	msg := PublicRoomMsg{
+		RoomCreated: &RoomCreatedMsg{RoomCode: "ABCDE"},
+	}
+	_, err := a.Update(msg)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if a.statusLine.PublicRoomCode != "ABCDE" {
+		t.Errorf("expected room code ABCDE, got %q", a.statusLine.PublicRoomCode)
+	}
+	if a.statusLine.Discovery != DiscoveryPublicRoom {
+		t.Error("expected DiscoveryPublicRoom")
+	}
+
+	// Step 3: Close popover (should stay in room)
+	a.hideRoomPopover()
+	if a.popoverVisible {
+		t.Error("expected popover to be hidden")
+	}
+	// Room code should still be set
+	if a.statusLine.PublicRoomCode != "ABCDE" {
+		t.Errorf("expected room code ABCDE after close, got %q", a.statusLine.PublicRoomCode)
+	}
+
+	// Step 4: Leave room
+	msg = PublicRoomMsg{
+		RoomLeft: &RoomLeftMsg{},
+	}
+	_, err = a.Update(msg)
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if a.statusLine.PublicRoomCode != "" {
+		t.Errorf("expected empty room code after leave, got %q", a.statusLine.PublicRoomCode)
+	}
+	if a.statusLine.Discovery != DiscoveryIP {
+		t.Error("expected DiscoveryIP after leave")
+	}
+}
