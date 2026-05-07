@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"os"
@@ -21,6 +22,10 @@ func main() {
 
 	app := tui.NewApp()
 	app.SetConnectionStatus(tui.StatusConnecting)
+	app.PairingURLFunc = pairdrop.DefaultServer.PairingURL
+	app.RoomURLFunc = pairdrop.DefaultServer.RoomURL
+
+	wireAppCallbacks(app, client, logger)
 
 	if err := client.Connect(); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to connect: %v\n", err)
@@ -34,6 +39,71 @@ func main() {
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+// wireAppCallbacks sets callbacks on the App that call the PairDrop protocol.
+func wireAppCallbacks(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
+	app.OnCreateRoom = func() {
+		if err := client.CreatePublicRoom(); err != nil {
+			logger.Warn("failed to create public room", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to create room: %v", err)
+		}
+	}
+	app.OnJoinRoom = func(roomCode string) {
+		if err := client.JoinPublicRoom(roomCode); err != nil {
+			logger.Warn("failed to join public room", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to join room: %v", err)
+		}
+	}
+	app.OnLeaveRoom = func() {
+		if err := client.LeavePublicRoom(); err != nil {
+			logger.Warn("failed to leave public room", "error", err)
+		}
+	}
+	app.OnPairInitiate = func() {
+		if err := client.PairDeviceInitiate(); err != nil {
+			logger.Warn("failed to initiate pairing", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to initiate pairing: %v", err)
+		}
+	}
+	app.OnPairJoin = func(pairKey string) {
+		if err := client.PairDeviceJoin(pairKey); err != nil {
+			logger.Warn("failed to join pairing", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to join pairing: %v", err)
+		}
+	}
+	app.OnPairCancel = func(pairKey string) {
+		if err := client.PairDeviceCancel(pairKey); err != nil {
+			logger.Warn("failed to cancel pairing", "error", err)
+		}
+	}
+	app.OnSendText = func(peerID string, text string) {
+		if err := client.SendText(text); err != nil {
+			logger.Warn("failed to send text", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to send text: %v", err)
+		} else {
+			app.Send(tui.TextSentMsg{PeerID: peerID})
+		}
+	}
+	app.OnAcceptTransfer = func(peerID string) {
+		if err := client.SendFilesTransferResponse(true, ""); err != nil {
+			logger.Warn("failed to accept transfer", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to accept transfer: %v", err)
+		}
+	}
+	app.OnRejectTransfer = func(peerID string) {
+		if err := client.SendFilesTransferResponse(false, ""); err != nil {
+			logger.Warn("failed to reject transfer", "error", err)
+		}
+	}
+	app.OnSendFiles = func(peerID string, paths []string) {
+		// File sending requires a WebRTC data channel to the peer.
+		// The PeerManager handles the connection; actual file transfer
+		// will be handled via the transfer.TransferManager once data
+		// channels are fully wired.
+		logger.Info("file send requested", "peer", peerID, "files", len(paths))
+		app.AddMessage(tui.RoleInfo, "Preparing to send %d file(s)...", len(paths))
 	}
 }
 
@@ -108,6 +178,7 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
 		case sig := <-events.Signal:
 			pm.HandleSignal(sig)
 
+		// --- Public room events ---
 		case rc := <-events.PublicRoomCreated:
 			app.Send(tui.PublicRoomMsg{
 				RoomCreated: &tui.RoomCreatedMsg{RoomCode: rc.RoomID},
@@ -121,6 +192,55 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
 		case ri := <-events.PublicRoomIDInvalid:
 			app.Send(tui.PublicRoomMsg{
 				RoomIDInvalid: &tui.RoomIDInvalidMsg{RoomCode: ri.PublicRoomID},
+			})
+
+		// --- Device pairing events ---
+		case pi := <-events.PairDeviceInitiated:
+			app.Send(tui.PairingInitiatedMsg{
+				PairKey:    pi.PairKey,
+				RoomSecret: pi.RoomSecret,
+			})
+
+		case pj := <-events.PairDeviceJoined:
+			app.Send(tui.PairingJoinedMsg{
+				RoomSecret: pj.RoomSecret,
+				PeerID:     pj.PeerID,
+			})
+
+		case <-events.PairDeviceCanceled:
+			app.Send(tui.PairingCanceledMsg{})
+
+		case <-events.PairDeviceJoinKeyInvalid:
+			app.Send(tui.PairingFailedMsg{Reason: "Invalid pairing code"})
+
+		case <-events.JoinKeyRateLimit:
+			app.Send(tui.PairingRateLimitMsg{})
+
+		// --- Transfer events ---
+		case prog := <-events.Progress:
+			app.Send(tui.TransferProgressMsg{
+				Progress: prog.Progress,
+			})
+
+		case <-events.FileTransferComplete:
+			app.Send(tui.TransferCompleteMsg{})
+
+		case resp := <-events.FilesTransferResponse:
+			if !resp.Accepted {
+				app.Send(tui.TransferFailedMsg{
+					Error: "Transfer rejected: " + resp.Reason,
+				})
+			}
+
+		// --- Text events ---
+		case txt := <-events.Text:
+			decoded, err := base64.StdEncoding.DecodeString(txt.Text)
+			if err != nil {
+				logger.Warn("failed to decode text message", "error", err)
+				continue
+			}
+			app.Send(tui.TextReceivedMsg{
+				Text: string(decoded),
 			})
 
 		case <-events.Close:

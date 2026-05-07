@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	qrterminal "github.com/mdp/qrterminal/v3"
-	tea "charm.land/bubbletea/v2"
 	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	qrterminal "github.com/mdp/qrterminal/v3"
 )
 
 // PublicRoomMsg is a message type for public room events.
@@ -48,8 +48,8 @@ type RoomIDInvalidMsg struct {
 //   - "OR" divider
 //   - 5-character input boxes
 //   - CLOSE / LEAVE / JOIN buttons
-
 type PublicRoom struct {
+	theme    Theme
 	roomCode string
 	qrString string
 
@@ -57,8 +57,6 @@ type PublicRoom struct {
 
 	focusedInput int
 	focusedBtn   int // 0=close, 1=leave, 2=join
-
-	btnStyle ButtonStyle
 
 	width  int
 	height int
@@ -71,17 +69,22 @@ type PublicRoom struct {
 	// joinDisabled when JOIN button should be disabled.
 	joinDisabled bool
 
+	// RoomURL is a function that returns the full public room URL for a given
+	// room code, suitable for embedding in a QR code. This is injected to
+	// avoid hardcoding pairdrop.net in the TUI layer.
+	RoomURL func(roomCode string) string
+
 	// callbacks
-	OnClose   func()
-	OnLeave   func()
-	OnJoin    func(code string)
+	OnClose func()
+	OnLeave func()
+	OnJoin  func(code string)
 }
 
 // NewPublicRoom creates a new PublicRoom component.
-func NewPublicRoom() *PublicRoom {
+func NewPublicRoom(theme Theme) *PublicRoom {
 	pr := &PublicRoom{
-		btnStyle: NewButtonStyle(),
-		inRoom:   false,
+		theme:  theme,
+		inRoom: false,
 	}
 
 	pr.initInputs()
@@ -90,9 +93,6 @@ func NewPublicRoom() *PublicRoom {
 
 // initInputs sets up the 5 character input boxes.
 func (pr *PublicRoom) initInputs() {
-	white := lipgloss.Color("15")
-	darkGray := lipgloss.Color("236")
-
 	for i := range pr.inputs {
 		m := textinput.New()
 		m.CharLimit = 1
@@ -101,11 +101,11 @@ func (pr *PublicRoom) initInputs() {
 		m.Prompt = ""
 
 		styles := textinput.DefaultDarkStyles()
-		styles.Cursor.Color = white
+		styles.Cursor.Color = pr.theme.Text
 		styles.Cursor.Shape = tea.CursorBlock
 		styles.Cursor.Blink = true
-		styles.Focused.Text = styles.Focused.Text.Foreground(white)
-		styles.Blurred.Placeholder = styles.Blurred.Placeholder.Foreground(darkGray)
+		styles.Focused.Text = styles.Focused.Text.Foreground(pr.theme.Text)
+		styles.Blurred.Placeholder = styles.Blurred.Placeholder.Foreground(pr.theme.Border)
 		m.SetStyles(styles)
 
 		pr.inputs[i] = m
@@ -291,13 +291,20 @@ func (pr *PublicRoom) generateQR() {
 		return
 	}
 
-	url := fmt.Sprintf("https://pairdrop.net/project/?publicRoomId=%s", pr.roomCode)
+	var roomURL string
+	if pr.RoomURL != nil {
+		roomURL = pr.RoomURL(pr.roomCode)
+	}
+	if roomURL == "" {
+		pr.qrString = ""
+		return
+	}
 
 	var buf bytes.Buffer
-	qrterminal.GenerateWithConfig(url, qrterminal.Config{
+	qrterminal.GenerateWithConfig(roomURL, qrterminal.Config{
 		Writer:    &buf,
-		BlackChar: qrterminal.WHITE,
-		WhiteChar: qrterminal.BLACK,
+		BlackChar: pr.theme.QRBlackChar,
+		WhiteChar: pr.theme.QRWhiteChar,
 		QuietZone: 1,
 	})
 	pr.qrString = buf.String()
@@ -420,14 +427,15 @@ func (pr *PublicRoom) viewJoinMode() string {
 	return sb.String()
 }
 
-// renderDivider renders the "OR" divider.
+// renderDivider renders the "OR" divider using the theme's dim color.
 func (pr *PublicRoom) renderDivider(width int) string {
+	divStyle := lipgloss.NewStyle().Foreground(pr.theme.Dim)
 	style := lipgloss.NewStyle().
 		Width(width).
 		Align(lipgloss.Center).
 		MaxWidth(width)
 
-	return style.Render("───────────────┐\n               └── OR ──┐\n                        │")
+	return style.Render(divStyle.Render(fmt.Sprintf("───────────────┐\n               └── OR ──┐\n                        │")))
 }
 
 // renderInputBoxes renders the 5 character input boxes.
@@ -446,7 +454,7 @@ func (pr *PublicRoom) renderInputBoxes() string {
 			Width(4).
 			Align(lipgloss.Center).
 			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("236")).
+			BorderForeground(pr.theme.Border).
 			Render(val)
 		sb.WriteString(box)
 	}
@@ -466,5 +474,5 @@ func (pr *PublicRoom) renderButtons() string {
 	}
 
 	buttons := []Button{closeBtn, leaveBtn, joinBtn}
-	return Buttons(buttons, pr.btnStyle, 50)
+	return Buttons(buttons, pr.theme.Buttons, 50)
 }

@@ -101,11 +101,11 @@ func TestApp_HandleKey_Enter_PeerList(t *testing.T) {
 
 	a, _ = a.handleEnter()
 
-	if len(a.messageLog) != 1 {
-		t.Fatalf("expected 1 message, got %d", len(a.messageLog))
+	if a.state != StateFilePicker {
+		t.Errorf("expected StateFilePicker, got %d", a.state)
 	}
-	if a.messageLog[0].Role != RoleInfo {
-		t.Errorf("expected RoleInfo, got %d", a.messageLog[0].Role)
+	if a.filePicker == nil {
+		t.Fatal("expected filePicker to be set")
 	}
 }
 

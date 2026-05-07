@@ -5,41 +5,123 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
+// Popover is any component that can be displayed as a popover overlay.
+type Popover interface {
+	Update(tea.Msg) tea.Cmd
+	View() string
+}
+
+// popoverWrapper adapts a *PublicRoom to the Popover interface.
+type popoverWrapper struct {
+	pr *PublicRoom
+}
+
+func (pw *popoverWrapper) Update(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	pw.pr, cmd = pw.pr.Update(msg)
+	return cmd
+}
+
+func (pw *popoverWrapper) View() string {
+	return pw.pr.View()
+}
+
 // App is the main Bubbletea V2 model.
 type App struct {
-	peers          []Peer
-	selectedPeer   int
-	state          State
-	messageLog     []Message
-	transfer       *TransferState
-	pairing        *PairingState
+	// Peer state.
+	peers        []Peer
+	selectedPeer int
+
+	// UI state machine.
+	state         State
+	previousState State // for returning from interrupting dialogs
+
+	// Message log.
+	messageLog []Message
+	viewport   viewport.Model
+
+	// Legacy transfer state (for backward compat with existing view).
+	transfer *TransferState
+	pairing  *PairingState
+
+	// Public room.
 	publicRoomMode PublicRoomMode
 	publicRoomCode string
-	connectionStatus ConnectionStatus
-	viewport       viewport.Model
-	width          int
-	height         int
-	ready          bool
-	input          string
-	showInput      bool
 	publicRoom     *PublicRoom
+
+	// Connection info.
+	connectionStatus ConnectionStatus
 	selfDisplayName  string
 	selfDeviceName   string
 	statusLine       StatusLineState
-	popoverVisible   bool
-	roomPopover      *PublicRoom
-	msgCh            chan tea.Msg
+
+	// Popover stack (generalized overlay system).
+	popovers []Popover
+
+	// Backward compat fields used by tests.
+	popoverVisible bool
+	roomPopover    *PublicRoom
+
+	// New components.
+	filePicker       *FilePicker
+	transferRequest  *TransferRequest
+	transferProgress *TransferProgress
+	transferComplete *TransferComplete
+	textSend         *TextSend
+	textReceive      *TextReceive
+	devicePairing    *DevicePairing
+	pairedDevices    *PairedDevices
+
+	// Infrastructure.
+	theme        Theme
+	focusManager *FocusManager
+	toast        *Toast
+	helpFooter   *HelpFooter
+
+	// Layout.
+	width     int
+	height    int
+	ready     bool
+	input     string
+	showInput bool
+
+	// Cross-goroutine messaging.
+	msgCh chan tea.Msg
+
+	// Callbacks for outgoing protocol actions (set by main.go).
+	OnSendFiles         func(peerID string, paths []string)
+	OnSendText          func(peerID string, text string)
+	OnAcceptTransfer    func(peerID string)
+	OnRejectTransfer    func(peerID string)
+	OnCancelTransfer    func(peerID string)
+	OnPairInitiate      func()
+	OnPairJoin          func(pairKey string)
+	OnPairCancel        func(pairKey string)
+	OnCreateRoom        func()
+	OnJoinRoom          func(roomCode string)
+	OnLeaveRoom         func()
+	OnChangeDisplayName func(name string)
+
+	// URL generation callbacks (set by main.go to avoid hardcoding server URLs).
+	PairingURLFunc func(pairKey string) string
+	RoomURLFunc    func(roomCode string) string
 }
 
 // NewApp creates a new App.
 func NewApp() *App {
 	vp := viewport.New()
 	vp.SoftWrap = true
+
+	theme := DefaultTheme()
+	toast := NewToast()
+	toast.SetTheme(theme)
+	helpFooter := NewHelpFooter()
+	helpFooter.SetTheme(theme)
 
 	return &App{
 		peers:            make([]Peer, 0),
@@ -51,7 +133,11 @@ func NewApp() *App {
 			Connection: StatusDisconnected,
 			Discovery:  DiscoveryNone,
 		},
-		msgCh: make(chan tea.Msg, 64),
+		theme:        theme,
+		focusManager: NewFocusManager(),
+		toast:        toast,
+		helpFooter:   helpFooter,
+		msgCh:        make(chan tea.Msg, 64),
 	}
 }
 
@@ -59,6 +145,7 @@ func NewApp() *App {
 func (a *App) Init() tea.Cmd {
 	return a.msgReader()
 }
+
 // Update implements tea.Model.
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Drain all pending messages from the channel first.
@@ -78,31 +165,40 @@ main_switch:
 		a.ready = true
 		a.viewport.SetWidth(msg.Width)
 		a.viewport.SetHeight(msg.Height - 4)
+		a.helpFooter.SetWidth(msg.Width)
 		if a.publicRoom != nil {
 			a.publicRoom.width = msg.Width
 			a.publicRoom.height = msg.Height
 		}
 		return a, nil
 
+	case tea.MouseClickMsg:
+		return a.handleMouse(msg)
+
 	case tea.KeyPressMsg:
-		// Handle esc for popover before delegation
+		// Handle esc for popover before delegation.
 		if a.popoverVisible && msg.String() == "esc" {
 			a.hideRoomPopover()
 			return a, nil
 		}
-		// Delegate to popover if visible
+		// Delegate to popover if visible (legacy path).
 		if a.popoverVisible && a.roomPopover != nil {
 			var cmd tea.Cmd
 			a.roomPopover, cmd = a.roomPopover.Update(msg)
 			return a, cmd
 		}
-		// Delegate to publicRoom if in public room state
-		if a.state == StatePublicRoom && a.publicRoom != nil {
-			var cmd tea.Cmd
-			a.publicRoom, cmd = a.publicRoom.Update(msg)
+		// Delegate to generalized popover stack.
+		if len(a.popovers) > 0 {
+			if msg.String() == "esc" {
+				a.popPopover()
+				return a, nil
+			}
+			top := a.popovers[len(a.popovers)-1]
+			cmd := top.Update(msg)
 			return a, cmd
 		}
-		return a.handleKey(msg)
+		// Delegate to active component by state.
+		return a.handleKeyByState(msg)
 
 	case PublicRoomMsg:
 		return a.handlePublicRoomMsg(msg), a.msgReader()
@@ -125,7 +221,8 @@ main_switch:
 
 	case PeerJoinedMsg:
 		a.AddPeer(msg.Peer)
-		return a, a.msgReader()
+		cmd := a.toast.Add(fmt.Sprintf("%s joined", msg.Peer.DisplayName), RolePeerJoined, 3*time.Second)
+		return a, tea.Batch(a.msgReader(), cmd)
 
 	case PeerLeftMsg:
 		a.RemovePeer(msg.PeerID)
@@ -135,9 +232,148 @@ main_switch:
 		a.peers = msg.Peers
 		a.selectedPeer = 0
 		return a, a.msgReader()
+
+	// --- Transfer messages ---
+	case TransferRequestMsg:
+		return a.handleTransferRequest(msg)
+
+	case TransferProgressMsg:
+		return a.handleTransferProgressMsg(msg)
+
+	case TransferCompleteMsg:
+		return a.handleTransferCompleteMsg(msg)
+
+	case TransferFailedMsg:
+		return a.handleTransferFailed(msg)
+
+	// --- Text messages ---
+	case TextReceivedMsg:
+		return a.handleTextReceived(msg)
+
+	case TextSentMsg:
+		cmd := a.toast.Add("Text sent", RoleInfo, 3*time.Second)
+		return a, tea.Batch(a.msgReader(), cmd)
+
+	// --- Pairing messages ---
+	case PairingInitiatedMsg:
+		return a.handlePairingInitiated(msg)
+
+	case PairingJoinedMsg:
+		return a.handlePairingJoined(msg)
+
+	case PairingFailedMsg:
+		if a.devicePairing != nil {
+			a.devicePairing.SetError(msg.Reason)
+		}
+		return a, a.msgReader()
+
+	case PairingCanceledMsg:
+		a.state = StatePeerList
+		a.devicePairing = nil
+		return a, a.msgReader()
+
+	case PairingRateLimitMsg:
+		if a.devicePairing != nil {
+			a.devicePairing.SetError("Too many attempts. Try again later.")
+		}
+		return a, a.msgReader()
+
+	// --- Outgoing actions (from TUI components to protocol layer) ---
+	case SendFilesMsg:
+		if a.OnSendFiles != nil {
+			a.OnSendFiles(msg.PeerID, msg.Paths)
+		}
+		return a, a.msgReader()
+
+	case SendTextMsg:
+		if a.OnSendText != nil {
+			a.OnSendText(msg.PeerID, msg.Text)
+		}
+		return a, a.msgReader()
+
+	case TransferResponseMsg:
+		if msg.Accepted {
+			if a.OnAcceptTransfer != nil {
+				a.OnAcceptTransfer(msg.PeerID)
+			}
+		} else {
+			if a.OnRejectTransfer != nil {
+				a.OnRejectTransfer(msg.PeerID)
+			}
+		}
+		return a, a.msgReader()
+
+	// --- Toast ---
+	case ToastExpiredMsg:
+		a.toast.HandleExpired(msg.ID)
+		return a, nil
 	}
 
 	return a, nil
+}
+
+// handleKeyByState delegates key events to the appropriate component.
+func (a *App) handleKeyByState(msg tea.KeyPressMsg) (*App, tea.Cmd) {
+	switch a.state {
+	case StatePublicRoom:
+		if a.publicRoom != nil {
+			var cmd tea.Cmd
+			a.publicRoom, cmd = a.publicRoom.Update(msg)
+			return a, cmd
+		}
+		return a.handleKey(msg)
+
+	case StateFilePicker:
+		if a.filePicker != nil {
+			a.filePicker, _ = a.filePicker.Update(msg)
+			return a, nil
+		}
+
+	case StateTransferRequest:
+		if a.transferRequest != nil {
+			a.transferRequest, _ = a.transferRequest.Update(msg)
+			return a, nil
+		}
+
+	case StateTransferProgress:
+		if a.transferProgress != nil {
+			a.transferProgress, _ = a.transferProgress.Update(msg)
+			return a, nil
+		}
+
+	case StateTransferComplete:
+		if a.transferComplete != nil {
+			a.transferComplete, _ = a.transferComplete.Update(msg)
+			return a, nil
+		}
+
+	case StateTextSend:
+		if a.textSend != nil {
+			var cmd tea.Cmd
+			a.textSend, cmd = a.textSend.Update(msg)
+			return a, cmd
+		}
+
+	case StateTextReceive:
+		if a.textReceive != nil {
+			a.textReceive, _ = a.textReceive.Update(msg)
+			return a, nil
+		}
+
+	case StatePairing:
+		if a.devicePairing != nil {
+			a.devicePairing, _ = a.devicePairing.Update(msg)
+			return a, nil
+		}
+
+	case StatePairedDevices:
+		if a.pairedDevices != nil {
+			a.pairedDevices, _ = a.pairedDevices.Update(msg)
+			return a, nil
+		}
+	}
+
+	return a.handleKey(msg)
 }
 
 // handleChannelMsg processes a message received from the internal channel during drain.
@@ -173,7 +409,7 @@ func (a *App) msgReader() tea.Cmd {
 }
 
 func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
-	// Display name edit mode takes priority
+	// Display name edit mode takes priority.
 	if a.statusLine.EditMode {
 		switch msg.String() {
 		case "enter":
@@ -196,6 +432,21 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 	case "j":
 		if !a.popoverVisible {
 			a.showRoomPopover()
+		}
+		return a, nil
+
+	case "t":
+		// Send text to selected peer.
+		if a.state == StatePeerList && len(a.peers) > 0 && a.selectedPeer < len(a.peers) {
+			peer := a.peers[a.selectedPeer]
+			a.openTextSend(peer.ID, peer.DisplayName)
+		}
+		return a, nil
+
+	case "p":
+		// Open device pairing.
+		if a.state == StatePeerList {
+			a.openDevicePairing()
 		}
 		return a, nil
 
@@ -224,6 +475,37 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 	default:
 		if a.showInput && len(msg.String()) == 1 {
 			a.input += msg.String()
+			return a, nil
+		}
+	}
+
+	return a, nil
+}
+
+// handleMouse processes mouse click events.
+func (a *App) handleMouse(msg tea.MouseClickMsg) (*App, tea.Cmd) {
+	// If a popover is visible, ignore clicks.
+	if a.popoverVisible || len(a.popovers) > 0 {
+		return a, nil
+	}
+
+	// Check if click hit a peer row.
+	// Peer list starts at row 2 (after status line + header).
+	if a.state == StatePeerList && len(a.peers) > 0 {
+		peerStartRow := 2
+		clickedRow := msg.Y - peerStartRow
+		if clickedRow >= 0 && clickedRow < len(a.peers) {
+			a.selectedPeer = clickedRow
+			peer := a.peers[a.selectedPeer]
+			a.addMessage(RoleInfo, "Selected peer: %s (%s)", peer.DisplayName, peer.DeviceName)
+			return a, nil
+		}
+
+		// Check if click is on [JOIN...] area in status line.
+		statusLine := a.viewStatusLine()
+		joinIdx := strings.Index(statusLine, "[JOIN...]")
+		if joinIdx >= 0 && msg.Y == 0 && msg.X >= joinIdx && msg.X < joinIdx+9 {
+			a.showRoomPopover()
 			return a, nil
 		}
 	}
@@ -264,7 +546,7 @@ func (a *App) handleEnter() (*App, tea.Cmd) {
 	case StatePeerList:
 		if len(a.peers) > 0 && a.selectedPeer < len(a.peers) {
 			peer := a.peers[a.selectedPeer]
-			a.addMessage(RoleInfo, "Selected peer: %s (%s)", peer.DisplayName, peer.DeviceName)
+			a.openFilePicker(peer.ID, peer.DisplayName)
 		}
 	case StatePublicRoom:
 		if a.publicRoomCode != "" {
@@ -285,6 +567,233 @@ func (a *App) handleEsc() (*App, tea.Cmd) {
 	a.state = StatePeerList
 	return a, nil
 }
+
+// --- Component openers ---
+
+func (a *App) openFilePicker(peerID, peerName string) {
+	fp := NewFilePicker(a.theme, peerID, peerName)
+	fp.OnSelect = func(paths []string) {
+		a.addMessage(RoleInfo, "Sending %d file(s) to %s", len(paths), peerName)
+		a.filePicker = nil
+		a.state = StatePeerList
+		a.Send(SendFilesMsg{PeerID: peerID, Paths: paths})
+	}
+	fp.OnCancel = func() {
+		a.filePicker = nil
+		a.state = StatePeerList
+	}
+	a.filePicker = fp
+	a.state = StateFilePicker
+}
+
+func (a *App) openTextSend(peerID, peerName string) {
+	ts := NewTextSend(a.theme, peerID, peerName)
+	ts.OnSend = func(text string) {
+		a.addMessage(RoleInfo, "Sending text to %s", peerName)
+		a.textSend = nil
+		a.state = StatePeerList
+		a.Send(SendTextMsg{PeerID: peerID, Text: text})
+	}
+	ts.OnCancel = func() {
+		a.textSend = nil
+		a.state = StatePeerList
+	}
+	a.textSend = ts
+	a.state = StateTextSend
+}
+
+func (a *App) openDevicePairing() {
+	dp := NewDevicePairing(a.theme)
+	dp.PairingURL = a.PairingURLFunc
+	dp.OnCancel = func() {
+		if a.OnPairCancel != nil && a.devicePairing != nil && a.devicePairing.pairKey != "" {
+			a.OnPairCancel(a.devicePairing.pairKey)
+		}
+		a.devicePairing = nil
+		a.state = StatePeerList
+	}
+	dp.OnJoin = func(pairKey string) {
+		a.addMessage(RoleInfo, "Joining pair: %s", pairKey)
+		if a.OnPairJoin != nil {
+			a.OnPairJoin(pairKey)
+		}
+	}
+	dp.OnInitiate = func() {
+		a.addMessage(RoleInfo, "Initiating pairing...")
+		if a.OnPairInitiate != nil {
+			a.OnPairInitiate()
+		}
+	}
+	a.devicePairing = dp
+	a.state = StatePairing
+
+	// Auto-initiate pairing when opening the dialog.
+	if a.OnPairInitiate != nil {
+		a.OnPairInitiate()
+	}
+}
+
+// --- Transfer handlers ---
+
+func (a *App) handleTransferRequest(msg TransferRequestMsg) (*App, tea.Cmd) {
+	a.previousState = a.state
+	tr := NewTransferRequest(a.theme, msg.PeerName, msg.Files, msg.TotalSize)
+	tr.OnAccept = func() {
+		a.transferRequest = nil
+		tp := NewTransferProgress(a.theme, msg.PeerName, DirRecv, msg.Files, msg.TotalSize)
+		tp.OnCancel = func() {
+			a.transferProgress = nil
+			a.state = StatePeerList
+		}
+		a.transferProgress = tp
+		a.state = StateTransferProgress
+		a.Send(TransferResponseMsg{PeerID: msg.PeerID, Accepted: true})
+	}
+	tr.OnReject = func() {
+		a.transferRequest = nil
+		a.state = a.previousState
+		a.Send(TransferResponseMsg{PeerID: msg.PeerID, Accepted: false})
+	}
+	a.transferRequest = tr
+	a.state = StateTransferRequest
+	return a, a.msgReader()
+}
+
+func (a *App) handleTransferProgressMsg(msg TransferProgressMsg) (*App, tea.Cmd) {
+	if a.transferProgress != nil {
+		a.transferProgress.SetProgress(msg.FileIndex, msg.Progress, msg.BytesDone)
+	}
+	if a.transfer != nil {
+		if a.transfer.Direction == DirSend {
+			a.transfer.BytesSent = msg.BytesDone
+		} else {
+			a.transfer.BytesRecv = msg.BytesDone
+		}
+	}
+	return a, a.msgReader()
+}
+
+func (a *App) handleTransferCompleteMsg(msg TransferCompleteMsg) (*App, tea.Cmd) {
+	if a.transferProgress != nil {
+		a.transferProgress.SetComplete()
+	}
+	tc := NewTransferComplete(a.theme, msg.Direction, msg.PeerName, msg.Files, msg.SaveDir)
+	tc.OnClose = func() {
+		a.transferComplete = nil
+		a.state = StatePeerList
+	}
+	tc.OnOpenDir = func(path string) {
+		a.addMessage(RoleInfo, "Open folder: %s", path)
+		a.transferComplete = nil
+		a.state = StatePeerList
+	}
+	a.transferComplete = tc
+	a.transferProgress = nil
+	a.state = StateTransferComplete
+	cmd := a.toast.Add("Transfer complete!", RoleTransfer, 5*time.Second)
+	return a, tea.Batch(a.msgReader(), cmd)
+}
+
+func (a *App) handleTransferFailed(msg TransferFailedMsg) (*App, tea.Cmd) {
+	if a.transferProgress != nil {
+		a.transferProgress.SetFailed(msg.Error)
+	}
+	a.addMessage(RoleError, "Transfer failed: %s", msg.Error)
+	cmd := a.toast.Add("Transfer failed", RoleError, 5*time.Second)
+	return a, tea.Batch(a.msgReader(), cmd)
+}
+
+// --- Text handlers ---
+
+func (a *App) handleTextReceived(msg TextReceivedMsg) (*App, tea.Cmd) {
+	peerName := msg.PeerName
+	if peerName == "" {
+		peerName = a.resolvePeerName(msg.PeerID)
+	}
+	a.previousState = a.state
+	tr := NewTextReceive(a.theme, peerName, msg.Text)
+	tr.OnClose = func() {
+		a.textReceive = nil
+		a.state = a.previousState
+	}
+	tr.OnCopy = func(text string) {
+		a.addMessage(RoleInfo, "Text copied to clipboard")
+	}
+	a.textReceive = tr
+	a.state = StateTextReceive
+	cmd := a.toast.Add(fmt.Sprintf("Message from %s", peerName), RoleInfo, 3*time.Second)
+	return a, tea.Batch(a.msgReader(), cmd)
+}
+
+// --- Pairing handlers ---
+
+func (a *App) handlePairingInitiated(msg PairingInitiatedMsg) (*App, tea.Cmd) {
+	if a.devicePairing != nil {
+		a.devicePairing.SetInitiated(msg.PairKey, msg.RoomSecret)
+	}
+	return a, a.msgReader()
+}
+
+func (a *App) handlePairingJoined(msg PairingJoinedMsg) (*App, tea.Cmd) {
+	a.devicePairing = nil
+	a.state = StatePeerList
+	a.addMessage(RoleInfo, "Device paired successfully")
+	cmd := a.toast.Add("Device paired!", RolePeerJoined, 5*time.Second)
+	return a, tea.Batch(a.msgReader(), cmd)
+}
+
+// --- Popover stack ---
+
+func (a *App) pushPopover(p Popover) {
+	a.popovers = append(a.popovers, p)
+}
+
+func (a *App) popPopover() {
+	if len(a.popovers) > 0 {
+		a.popovers = a.popovers[:len(a.popovers)-1]
+	}
+}
+
+// --- Public room popover (backward compat) ---
+
+// showRoomPopover opens the public room popover overlay.
+func (a *App) showRoomPopover() {
+	if a.roomPopover == nil {
+		a.roomPopover = NewPublicRoom(a.theme)
+		a.roomPopover.RoomURL = a.RoomURLFunc
+	}
+	a.roomPopover.OnClose = func() {
+		a.popoverVisible = false
+	}
+	a.roomPopover.OnLeave = func() {
+		a.popoverVisible = false
+		a.statusLine.PublicRoomCode = ""
+		a.statusLine.Discovery = DiscoveryIP
+		if a.OnLeaveRoom != nil {
+			a.OnLeaveRoom()
+		}
+	}
+	a.roomPopover.OnJoin = func(roomCode string) {
+		a.statusLine.PublicRoomCode = roomCode
+		a.statusLine.Discovery = DiscoveryPublicRoom
+		if a.OnJoinRoom != nil {
+			a.OnJoinRoom(roomCode)
+		}
+	}
+	a.roomPopover.SetJoinMode()
+	// Restore room code if already in a room.
+	if a.statusLine.PublicRoomCode != "" {
+		a.roomPopover.SetRoomCode(a.statusLine.PublicRoomCode)
+	}
+	a.popoverVisible = true
+}
+
+// hideRoomPopover closes the public room popover overlay.
+func (a *App) hideRoomPopover() {
+	a.popoverVisible = false
+}
+
+// --- Public API ---
 
 // handlePublicRoomMsg routes public room events from the client.
 func (a *App) handlePublicRoomMsg(msg PublicRoomMsg) *App {
@@ -329,6 +838,16 @@ func (a *App) AddPeer(peer Peer) {
 	a.peers = append(a.peers, peer)
 }
 
+// resolvePeerName looks up a peer's display name by ID. Falls back to "A peer".
+func (a *App) resolvePeerName(peerID string) string {
+	for _, p := range a.peers {
+		if p.ID == peerID {
+			return p.DisplayName
+		}
+	}
+	return "A peer"
+}
+
 // RemovePeer removes a peer from the list.
 func (a *App) RemovePeer(id string) {
 	for i, p := range a.peers {
@@ -369,7 +888,8 @@ func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 	a.state = StatePublicRoom
 
 	if a.publicRoom == nil {
-		a.publicRoom = NewPublicRoom()
+		a.publicRoom = NewPublicRoom(a.theme)
+		a.publicRoom.RoomURL = a.RoomURLFunc
 		a.publicRoom.OnClose = func() {
 			a.state = StatePeerList
 			a.publicRoom = nil
@@ -393,34 +913,6 @@ func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 	}
 }
 
-// showRoomPopover opens the public room popover overlay.
-func (a *App) showRoomPopover() {
-	if a.roomPopover == nil {
-		a.roomPopover = NewPublicRoom()
-	}
-	a.roomPopover.OnClose = func() {
-		a.popoverVisible = false
-	}
-	a.roomPopover.OnLeave = func() {
-		a.popoverVisible = false
-		a.statusLine.PublicRoomCode = ""
-		a.statusLine.Discovery = DiscoveryIP
-	}
-	a.roomPopover.OnJoin = func(roomCode string) {
-		a.statusLine.PublicRoomCode = roomCode
-		a.statusLine.Discovery = DiscoveryPublicRoom
-	}
-	a.roomPopover.SetJoinMode()
-	a.popoverVisible = true
-}
-
-// hideRoomPopover closes the public room popover overlay.
-func (a *App) hideRoomPopover() {
-	a.popoverVisible = false
-}
-
-// AddMessage adds a message to the log.
-
 // Send sends a bubbletea message to the App.
 func (a *App) Send(msg tea.Msg) {
 	select {
@@ -429,6 +921,7 @@ func (a *App) Send(msg tea.Msg) {
 	}
 }
 
+// AddMessage adds a message to the log (exported).
 func (a *App) AddMessage(role MessageRole, format string, args ...any) {
 	a.addMessage(role, format, args...)
 }
@@ -455,24 +948,14 @@ func (a *App) renderViewport() {
 }
 
 func (a *App) renderMessage(msg Message) string {
-	var style lipgloss.Style
-	switch msg.Role {
-	case RoleError:
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	case RolePeerJoined:
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	case RolePeerLeft:
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	case RoleTransfer:
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color("5"))
-	case RoleSystem:
-		style = lipgloss.NewStyle().Foreground(lipgloss.Color("8")).Italic(true)
-	default:
-		style = lipgloss.NewStyle()
+	style := lipgloss.NewStyle().Foreground(a.theme.roleColor(msg.Role))
+	if msg.Role == RoleSystem {
+		style = style.Italic(true)
 	}
-
 	return fmt.Sprintf("[%s] %s", msg.Time, style.Render(msg.Text))
 }
+
+// --- View ---
 
 // View implements tea.Model.
 func (a *App) View() tea.View {
@@ -486,30 +969,95 @@ func (a *App) View() tea.View {
 	case StatePeerList:
 		content = a.viewPeerList()
 	case StatePairing:
-		content = a.viewPairing()
+		if a.devicePairing != nil {
+			content = a.viewStatusLine() + "\n" + a.devicePairing.View()
+		} else {
+			content = a.viewPairing()
+		}
 	case StatePublicRoom:
 		if a.publicRoom != nil {
 			content = a.publicRoom.View()
 		} else {
 			content = a.viewPublicRoom()
 		}
+	case StateFilePicker:
+		if a.filePicker != nil {
+			content = a.viewStatusLine() + "\n" + a.filePicker.View()
+		} else {
+			content = a.viewPeerList()
+		}
+	case StateTransferRequest:
+		if a.transferRequest != nil {
+			content = a.viewStatusLine() + "\n" + a.transferRequest.View()
+		} else {
+			content = a.viewPeerList()
+		}
 	case StateTransferProgress:
-		content = a.viewTransferProgress()
+		if a.transferProgress != nil {
+			content = a.viewStatusLine() + "\n" + a.transferProgress.View()
+		} else {
+			content = a.viewTransferProgress()
+		}
+	case StateTransferComplete:
+		if a.transferComplete != nil {
+			content = a.viewStatusLine() + "\n" + a.transferComplete.View()
+		} else {
+			content = a.viewPeerList()
+		}
+	case StateTextSend:
+		if a.textSend != nil {
+			content = a.viewStatusLine() + "\n" + a.textSend.View()
+		} else {
+			content = a.viewPeerList()
+		}
+	case StateTextReceive:
+		if a.textReceive != nil {
+			content = a.viewStatusLine() + "\n" + a.textReceive.View()
+		} else {
+			content = a.viewPeerList()
+		}
+	case StatePairedDevices:
+		if a.pairedDevices != nil {
+			content = a.viewStatusLine() + "\n" + a.pairedDevices.View()
+		} else {
+			content = a.viewPeerList()
+		}
 	default:
 		content = a.viewPeerList()
 	}
 
-	footer := a.viewFooter()
+	// Render help footer.
+	footer := a.helpFooter.View(a.state, a.popoverVisible)
 	fullContent := content + "\n" + footer
 
+	// Toast overlay.
+	toastView := a.toast.View(a.width)
+	if toastView != "" {
+		fullContent += "\n" + toastView
+	}
+
+	// Popover overlay (legacy path).
 	if a.popoverVisible && a.roomPopover != nil {
 		popover := a.viewRoomPopover()
 		fullContent = popover + "\n" + fullContent
 	}
 
+	// Generalized popover stack.
+	if len(a.popovers) > 0 {
+		top := a.popovers[len(a.popovers)-1]
+		popover := a.viewGenericPopover(top)
+		fullContent = popover + "\n" + fullContent
+	}
+
 	v := tea.NewView(fullContent)
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
+}
+
+// viewGenericPopover renders any Popover in a bordered box.
+func (a *App) viewGenericPopover(p Popover) string {
+	return a.theme.boxStyle(50).Render(p.View())
 }
 
 // viewStatusLine renders the single-line status bar.
@@ -519,7 +1067,6 @@ func (a *App) viewStatusLine() string {
 		displayName = "Unknown"
 	}
 
-	// Truncate display name if needed
 	maxNameLen := 25
 	if len(displayName) > maxNameLen {
 		displayName = displayName[:maxNameLen-3] + "..."
@@ -557,134 +1104,80 @@ func (a *App) viewRoomPopover() string {
 		return ""
 	}
 
-	// Set fixed dimensions for the popover
 	const popoverWidth = 50
-	const popoverHeight = 20
 
 	a.roomPopover.width = popoverWidth
-	a.roomPopover.height = popoverHeight
+	a.roomPopover.height = 20
 
-	popoverContent := a.roomPopover.View()
-
-	// Build a bordered box
-	var sb strings.Builder
-	lines := strings.Split(popoverContent, "\n")
-
-	// Add top border
-	sb.WriteString("┌")
-	for i := 0; i < popoverWidth; i++ {
-		sb.WriteString("─")
-	}
-	sb.WriteString("┐\n")
-
-	// Add content lines with borders
-	for _, line := range lines {
-		sb.WriteString("│")
-		if len(line) < popoverWidth {
-			sb.WriteString(line)
-			sb.WriteString(strings.Repeat(" ", popoverWidth-len(line)))
-		} else {
-			sb.WriteString(line[:popoverWidth])
-		}
-		sb.WriteString("│\n")
-	}
-
-	// Add bottom border
-	sb.WriteString("└")
-	for i := 0; i < popoverWidth; i++ {
-		sb.WriteString("─")
-	}
-	sb.WriteString("┘")
-
-	return sb.String()
+	return a.theme.boxStyle(popoverWidth).Render(a.roomPopover.View())
 }
 
 func (a *App) viewPeerList() string {
-	var sb strings.Builder
+	const contentWidth = 44
+	var content strings.Builder
 
-	sb.WriteString(a.viewStatusLine())
-	sb.WriteString("\n")
-	sb.WriteString("┌ Discovered Peers ─────────────────────────┐\n")
+	content.WriteString(lipgloss.NewStyle().Bold(true).Render("Discovered Peers") + "\n\n")
 
 	if len(a.peers) == 0 {
-		sb.WriteString("│ No peers discovered.                         │\n")
-		sb.WriteString("│ Waiting for peers on the local network...    │\n")
+		content.WriteString("No peers discovered.\n")
+		content.WriteString("Waiting for peers on the local network...\n")
 	} else {
 		for i, peer := range a.peers {
-			line := fmt.Sprintf("│ %s", renderPeerLine(peer, i == a.selectedPeer))
-			sb.WriteString(padLine(line, 42))
-			sb.WriteString("\n")
+			content.WriteString(renderPeerLine(peer, i == a.selectedPeer))
+			content.WriteString("\n")
 		}
 	}
 
-	sb.WriteString("└────────────────────────────────────────────┘\n")
-	sb.WriteString("\n  ↑↓ Navigate  Enter Select  Q Quit")
-
-	return sb.String()
+	peerBox := a.theme.boxStyle(contentWidth).Render(content.String())
+	return a.viewStatusLine() + "\n" + peerBox
 }
 
 func (a *App) viewPairing() string {
-	var sb strings.Builder
-
-	sb.WriteString(a.viewStatusLine())
-	sb.WriteString("\n")
-	sb.WriteString("┌ Pairing ───────────────────────────────────┐\n")
+	const contentWidth = 44
+	var content strings.Builder
+	content.WriteString(lipgloss.NewStyle().Bold(true).Render("Pairing") + "\n\n")
 
 	if a.pairing != nil {
-		fmt.Fprintf(&sb, "│ Pair Code: %s                              │\n", a.pairing.PairKey)
-		sb.WriteString("│                                              │\n")
-		sb.WriteString("│  QR Code would be rendered here              │\n")
-		sb.WriteString("│  (ANSI color blocks for phone scanning)      │\n")
-		sb.WriteString("│                                              │\n")
-		sb.WriteString("│  Share this code with the other device       │\n")
+		content.WriteString(fmt.Sprintf("Pair Code: %s\n\n", a.pairing.PairKey))
+		content.WriteString("QR Code would be rendered here\n")
+		content.WriteString("(ANSI color blocks for phone scanning)\n\n")
+		content.WriteString("Share this code with the other device\n")
 	}
 
-	sb.WriteString("└────────────────────────────────────────────┘\n")
-	sb.WriteString("\n  Esc Cancel")
-
-	return sb.String()
+	box := a.theme.boxStyle(contentWidth).Render(content.String())
+	return a.viewStatusLine() + "\n" + box
 }
 
 func (a *App) viewPublicRoom() string {
-	var sb strings.Builder
-
-	sb.WriteString(a.viewStatusLine())
-	sb.WriteString("\n")
-	sb.WriteString("┌ Public Room ───────────────────────────────┐\n")
+	const contentWidth = 44
+	var content strings.Builder
+	content.WriteString(lipgloss.NewStyle().Bold(true).Render("Public Room") + "\n\n")
 
 	if a.publicRoomMode == ModeCreate {
-		sb.WriteString("│ Creating public room...                      │\n")
+		content.WriteString("Creating public room...\n")
 	} else {
 		if a.publicRoomCode != "" {
-			fmt.Fprintf(&sb, "│ Joining room: %s                           │\n", a.publicRoomCode)
+			content.WriteString(fmt.Sprintf("Joining room: %s\n", a.publicRoomCode))
 		} else {
-			sb.WriteString("│ Enter room code:                             │\n")
+			content.WriteString("Enter room code:\n")
 			if a.showInput {
-				fmt.Fprintf(&sb, "│ > %s_                                        │\n", a.input)
-			} else {
-				sb.WriteString("│                                              │\n")
+				content.WriteString(fmt.Sprintf("> %s_\n", a.input))
 			}
 		}
 	}
 
-	sb.WriteString("└────────────────────────────────────────────┘\n")
-	sb.WriteString("\n  Enter Confirm  Esc Cancel")
-
-	return sb.String()
+	box := a.theme.boxStyle(contentWidth).Render(content.String())
+	return a.viewStatusLine() + "\n" + box
 }
 
 func (a *App) viewTransferProgress() string {
-	var sb strings.Builder
-
-	sb.WriteString(a.viewStatusLine())
-	sb.WriteString("\n")
-	sb.WriteString("┌ File Transfer ─────────────────────────────┐\n")
+	const contentWidth = 44
+	var content strings.Builder
+	content.WriteString(lipgloss.NewStyle().Bold(true).Render("File Transfer") + "\n\n")
 
 	if a.transfer != nil {
-		fmt.Fprintf(&sb, "│ Peer: %s%s                              │\n",
-			a.transfer.PeerName, dirSymbol(a.transfer.Direction))
-		fmt.Fprintf(&sb, "│ File: %s%s                          │\n",
-			truncate(a.transfer.FileName, 28), sizeSuffix(a.transfer.TotalSize))
+		content.WriteString(fmt.Sprintf("Peer: %s%s\n", a.transfer.PeerName, dirSymbol(a.transfer.Direction)))
+		content.WriteString(fmt.Sprintf("File: %s  %s\n", truncate(a.transfer.FileName, 28), sizeSuffix(a.transfer.TotalSize)))
 
 		progress := float64(0)
 		if a.transfer.TotalSize > 0 {
@@ -696,25 +1189,25 @@ func (a *App) viewTransferProgress() string {
 		}
 
 		bar := renderProgressBar(progress)
-		fmt.Fprintf(&sb, "│ %s %d%%                                 │\n",
-			bar, int(progress*100))
+		content.WriteString(fmt.Sprintf("%s %d%%\n", bar, int(progress*100)))
 
 		switch a.transfer.Status {
 		case StatusComplete:
-			sb.WriteString("│ ✓ Transfer complete!                       │\n")
+			content.WriteString(lipgloss.NewStyle().Foreground(a.theme.Success).Render("✓ Transfer complete!") + "\n")
 		case StatusFailed:
-			sb.WriteString("│ ✗ Transfer failed                          │\n")
+			content.WriteString(a.theme.ErrorStyle.Render("✗ Transfer failed") + "\n")
 		}
 	}
 
-	sb.WriteString("└────────────────────────────────────────────┘\n")
-
-	return sb.String()
+	box := a.theme.boxStyle(contentWidth).Render(content.String())
+	return a.viewStatusLine() + "\n" + box
 }
 
 func (a *App) viewFooter() string {
 	return "gopairdrop — Terminal UI for PairDrop"
 }
+
+// --- Helper functions ---
 
 func renderPeerLine(peer Peer, selected bool) string {
 	name := peer.DisplayName
@@ -733,7 +1226,15 @@ func renderPeerLine(peer Peer, selected bool) string {
 		rtc = " [WebRTC]"
 	}
 
-	return fmt.Sprintf("%s%s (%s)%s", prefix, name, device, rtc)
+	badge := ""
+	switch peer.RoomType {
+	case "secret":
+		badge = " 🔒"
+	case "public":
+		badge = " 🌐"
+	}
+
+	return fmt.Sprintf("%s%s (%s)%s%s", prefix, name, device, rtc, badge)
 }
 
 func padLine(line string, target int) string {

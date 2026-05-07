@@ -13,40 +13,10 @@ type ButtonStyle struct {
 	DisabledStyle lipgloss.Style
 }
 
-// NewButtonStyle creates a ButtonStyle matching the PairDrop web UI aesthetic.
+// NewButtonStyle creates a ButtonStyle from DefaultTheme. Prefer using
+// Theme.Buttons directly when a Theme is available.
 func NewButtonStyle() ButtonStyle {
-	darkGray := lipgloss.Color("236")
-	mutedGray := lipgloss.Color("250")
-	dimGray := lipgloss.Color("238")
-	blue := lipgloss.Color("57")
-	white := lipgloss.Color("15")
-
-	return ButtonStyle{
-		ActiveStyle: lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(darkGray).
-			Background(blue).
-			Foreground(white).
-			Padding(0, 2).
-			Align(lipgloss.Center).
-			AlignVertical(lipgloss.Center),
-		InactiveStyle: lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(darkGray).
-			Background(darkGray).
-			Foreground(mutedGray).
-			Padding(0, 2).
-			Align(lipgloss.Center).
-			AlignVertical(lipgloss.Center),
-		DisabledStyle: lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(darkGray).
-			Background(darkGray).
-			Foreground(dimGray).
-			Padding(0, 2).
-			Align(lipgloss.Center).
-			AlignVertical(lipgloss.Center),
-	}
+	return DefaultTheme().Buttons
 }
 
 // Button represents a clickable UI button.

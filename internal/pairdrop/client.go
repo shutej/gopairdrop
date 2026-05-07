@@ -12,47 +12,70 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
 	"github.com/google/uuid"
+	"github.com/gorilla/websocket"
 	"golang.org/x/crypto/sha3"
 )
 
 // ServerConfig holds the configuration for connecting to a PairDrop server.
 type ServerConfig struct {
+	// URL is the WebSocket endpoint (e.g. "wss://pairdrop.net/server").
 	URL string
+	// WebURL is the base URL of the web UI, used for pairing QR codes
+	// (e.g. "https://pairdrop.net"). If empty, pairing QR codes are disabled.
+	WebURL string
+}
+
+// PairingURL returns the full URL for a pairing code, suitable for QR codes.
+// Returns empty string if WebURL is not configured.
+func (c ServerConfig) PairingURL(pairKey string) string {
+	if c.WebURL == "" {
+		return ""
+	}
+	return c.WebURL + "/project/?pairKey=" + pairKey
+}
+
+// RoomURL returns the full URL for a public room code, suitable for QR codes.
+// Returns empty string if WebURL is not configured.
+func (c ServerConfig) RoomURL(roomCode string) string {
+	if c.WebURL == "" {
+		return ""
+	}
+	return c.WebURL + "/project/?publicRoomId=" + roomCode
 }
 
 // DefaultServer is the public PairDrop instance.
 var DefaultServer = ServerConfig{
-	URL: "wss://pairdrop.net/server",
+	URL:    "wss://pairdrop.net/server",
+	WebURL: "https://pairdrop.net",
 }
 
 // ClientEvents holds the callback channels for incoming messages.
 type ClientEvents struct {
-	WSConfig                   chan WSConfig
-	DisplayName                chan DisplayName
-	PeerJoined                 chan PeerJoined
-	Peers                      chan Peers
-	PeerLeft                   chan PeerLeft
-	PairDeviceInitiated        chan PairDeviceInitiated
-	PairDeviceJoined           chan PairDeviceJoined
-	PairDeviceCanceled         chan PairDeviceCanceled
-	PublicRoomCreated          chan PublicRoomCreated
-	PublicRoomLeft             chan PublicRoomLeft
-	PublicRoomIDInvalid        chan PublicRoomIDInvalid
-	PairDeviceJoinKeyInvalid   chan PairDeviceJoinKeyInvalid
-	JoinKeyRateLimit           chan JoinKeyRateLimit
-	Signal                     chan Signal
-	Progress                   chan Progress
-	FileTransferComplete       chan FileTransferComplete
-	MessageTransferComplete    chan MessageTransferComplete
-	FileHeader                 chan FileHeader
-	PartitionReceived          chan PartitionReceived
-	FilesTransferResponse      chan FilesTransferResponse
-	Text                       chan Text
-	DisplayNameChanged         chan DisplayNameChanged
-	Error                      chan error
-	Close                      chan struct{}
+	WSConfig                 chan WSConfig
+	DisplayName              chan DisplayName
+	PeerJoined               chan PeerJoined
+	Peers                    chan Peers
+	PeerLeft                 chan PeerLeft
+	PairDeviceInitiated      chan PairDeviceInitiated
+	PairDeviceJoined         chan PairDeviceJoined
+	PairDeviceCanceled       chan PairDeviceCanceled
+	PublicRoomCreated        chan PublicRoomCreated
+	PublicRoomLeft           chan PublicRoomLeft
+	PublicRoomIDInvalid      chan PublicRoomIDInvalid
+	PairDeviceJoinKeyInvalid chan PairDeviceJoinKeyInvalid
+	JoinKeyRateLimit         chan JoinKeyRateLimit
+	Signal                   chan Signal
+	Progress                 chan Progress
+	FileTransferComplete     chan FileTransferComplete
+	MessageTransferComplete  chan MessageTransferComplete
+	FileHeader               chan FileHeader
+	PartitionReceived        chan PartitionReceived
+	FilesTransferResponse    chan FilesTransferResponse
+	Text                     chan Text
+	DisplayNameChanged       chan DisplayNameChanged
+	Error                    chan error
+	Close                    chan struct{}
 }
 
 func makeCh[T any]() chan T {
@@ -61,30 +84,30 @@ func makeCh[T any]() chan T {
 
 func defaultEvents() ClientEvents {
 	return ClientEvents{
-		WSConfig:                   makeCh[WSConfig](),
-		DisplayName:                makeCh[DisplayName](),
-		PeerJoined:                 makeCh[PeerJoined](),
-		Peers:                      makeCh[Peers](),
-		PeerLeft:                   makeCh[PeerLeft](),
-		PairDeviceInitiated:        makeCh[PairDeviceInitiated](),
-		PairDeviceJoined:           makeCh[PairDeviceJoined](),
-		PairDeviceCanceled:         makeCh[PairDeviceCanceled](),
-		PublicRoomCreated:          makeCh[PublicRoomCreated](),
-		PublicRoomLeft:             makeCh[PublicRoomLeft](),
-		PublicRoomIDInvalid:        makeCh[PublicRoomIDInvalid](),
-		PairDeviceJoinKeyInvalid:   makeCh[PairDeviceJoinKeyInvalid](),
-		JoinKeyRateLimit:           makeCh[JoinKeyRateLimit](),
-		Signal:                     makeCh[Signal](),
-		Progress:                   makeCh[Progress](),
-		FileTransferComplete:       makeCh[FileTransferComplete](),
-		MessageTransferComplete:    makeCh[MessageTransferComplete](),
-		FileHeader:                 makeCh[FileHeader](),
-		PartitionReceived:          makeCh[PartitionReceived](),
-		FilesTransferResponse:      makeCh[FilesTransferResponse](),
-		Text:                       makeCh[Text](),
-		DisplayNameChanged:         makeCh[DisplayNameChanged](),
-		Error:                      makeCh[error](),
-		Close:                      makeCh[struct{}](),
+		WSConfig:                 makeCh[WSConfig](),
+		DisplayName:              makeCh[DisplayName](),
+		PeerJoined:               makeCh[PeerJoined](),
+		Peers:                    makeCh[Peers](),
+		PeerLeft:                 makeCh[PeerLeft](),
+		PairDeviceInitiated:      makeCh[PairDeviceInitiated](),
+		PairDeviceJoined:         makeCh[PairDeviceJoined](),
+		PairDeviceCanceled:       makeCh[PairDeviceCanceled](),
+		PublicRoomCreated:        makeCh[PublicRoomCreated](),
+		PublicRoomLeft:           makeCh[PublicRoomLeft](),
+		PublicRoomIDInvalid:      makeCh[PublicRoomIDInvalid](),
+		PairDeviceJoinKeyInvalid: makeCh[PairDeviceJoinKeyInvalid](),
+		JoinKeyRateLimit:         makeCh[JoinKeyRateLimit](),
+		Signal:                   makeCh[Signal](),
+		Progress:                 makeCh[Progress](),
+		FileTransferComplete:     makeCh[FileTransferComplete](),
+		MessageTransferComplete:  makeCh[MessageTransferComplete](),
+		FileHeader:               makeCh[FileHeader](),
+		PartitionReceived:        makeCh[PartitionReceived](),
+		FilesTransferResponse:    makeCh[FilesTransferResponse](),
+		Text:                     makeCh[Text](),
+		DisplayNameChanged:       makeCh[DisplayNameChanged](),
+		Error:                    makeCh[error](),
+		Close:                    makeCh[struct{}](),
 	}
 }
 
@@ -533,7 +556,6 @@ func (c *Client) dispatch(msg any) {
 		}
 	}
 }
-
 
 func computePeerIDHash(peerID string) string {
 	const serverSecret = "pairdrop-server-secret"

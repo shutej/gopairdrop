@@ -8,7 +8,7 @@ import (
 )
 
 func TestNewPublicRoom(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	if pr == nil {
 		t.Fatal("NewPublicRoom returned nil")
 	}
@@ -21,7 +21,7 @@ func TestNewPublicRoom(t *testing.T) {
 }
 
 func TestPublicRoomInit(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	cmd := pr.Init()
 	if cmd != nil {
 		t.Error("Init should return nil command")
@@ -29,7 +29,8 @@ func TestPublicRoomInit(t *testing.T) {
 }
 
 func TestPublicRoomSetRoomCode(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
+	pr.RoomURL = func(code string) string { return "https://example.com/project/?publicRoomId=" + code }
 	pr.SetRoomCode("ABC12")
 
 	if !pr.inRoom {
@@ -47,7 +48,7 @@ func TestPublicRoomSetRoomCode(t *testing.T) {
 }
 
 func TestPublicRoomSetJoinMode(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 	pr.SetJoinMode()
 
@@ -63,7 +64,7 @@ func TestPublicRoomSetJoinMode(t *testing.T) {
 }
 
 func TestPublicRoomViewInRoom(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 	pr.width = 80
 	pr.height = 24
@@ -90,7 +91,7 @@ func TestPublicRoomViewInRoom(t *testing.T) {
 }
 
 func TestPublicRoomViewJoinMode(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetJoinMode()
 	pr.width = 80
 	pr.height = 24
@@ -108,7 +109,7 @@ func TestPublicRoomViewJoinMode(t *testing.T) {
 }
 
 func TestPublicRoomHandleKeyTab(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 	pr.width = 80
 	pr.height = 24
@@ -134,7 +135,7 @@ func TestPublicRoomHandleKeyTab(t *testing.T) {
 }
 
 func TestPublicRoomHandleKeyShiftTab(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 	pr.width = 80
 	pr.height = 24
@@ -158,7 +159,7 @@ func TestPublicRoomHandleKeyShiftTab(t *testing.T) {
 }
 
 func TestPublicRoomHandleEnterClose(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 	pr.focusedBtn = 0 // CLOSE
 
@@ -174,7 +175,7 @@ func TestPublicRoomHandleEnterClose(t *testing.T) {
 }
 
 func TestPublicRoomHandleEnterLeave(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 	pr.focusedBtn = 1 // LEAVE
 
@@ -190,7 +191,7 @@ func TestPublicRoomHandleEnterLeave(t *testing.T) {
 }
 
 func TestPublicRoomJoinModeTyping(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetJoinMode()
 	pr.width = 80
 	pr.height = 24
@@ -209,7 +210,7 @@ func TestPublicRoomJoinModeTyping(t *testing.T) {
 }
 
 func TestPublicRoomJoinModeJoin(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetJoinMode()
 
 	for _, ch := range []rune{'A', 'B', 'C', '1', '2'} {
@@ -234,7 +235,7 @@ func TestPublicRoomJoinModeJoin(t *testing.T) {
 }
 
 func TestPublicRoomJoinModeBackspace(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.SetJoinMode()
 
 	for _, ch := range []rune{'A', 'B', 'C', '1', '2'} {
@@ -272,7 +273,7 @@ func TestPublicRoomButtons(t *testing.T) {
 }
 
 func TestPublicRoomWindowResize(t *testing.T) {
-	pr := NewPublicRoom()
+	pr := NewPublicRoom(DefaultTheme())
 	pr.width = 40
 	pr.height = 20
 
