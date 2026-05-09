@@ -3,6 +3,7 @@ package transfer
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -110,90 +111,312 @@ func TestFileChunker(t *testing.T) {
 	}
 }
 
-// mockTransferClient records calls to transfer protocol methods.
-type mockTransferClient struct {
-	requestsSent           int
-	responsesSent          int
-	lastAccepted           bool
-	headersSent            int
-	lastHeaderName         string
-	partitionReceivedSent  int
-	lastPartitionRecvOff   int64
+// mockDataChannel records calls to Send and SendText for testing.
+type mockDataChannel struct {
+	mu       sync.Mutex
+	chunks   [][]byte
+	textMsgs []string
+	sendErr  error // if non-nil, Send/SendText return this error
 }
 
-func (m *mockTransferClient) SendRequest(header []pairdrop.FileHeaderItem, totalSize int64, thumbnailDataURL string) error {
-	m.requestsSent++
+func (m *mockDataChannel) Send(data []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sendErr != nil {
+		return m.sendErr
+	}
+	chunk := make([]byte, len(data))
+	copy(chunk, data)
+	m.chunks = append(m.chunks, chunk)
 	return nil
 }
-func (m *mockTransferClient) SendFilesTransferResponse(accepted bool, reason string) error {
-	m.responsesSent++
-	m.lastAccepted = accepted
+
+func (m *mockDataChannel) SendText(text string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sendErr != nil {
+		return m.sendErr
+	}
+	m.textMsgs = append(m.textMsgs, text)
 	return nil
 }
-func (m *mockTransferClient) SendFileHeader(name string, mime string, size int64) error {
-	m.headersSent++
-	m.lastHeaderName = name
-	return nil
+
+// parsedMessages returns the text messages parsed as JSON with their type fields.
+func (m *mockDataChannel) parsedMessages() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var types []string
+	for _, msg := range m.textMsgs {
+		var wrapper struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal([]byte(msg), &wrapper); err == nil {
+			types = append(types, wrapper.Type)
+		}
+	}
+	return types
 }
-func (m *mockTransferClient) SendPartition(offset int64) error { return nil }
-func (m *mockTransferClient) SendPartitionReceived(offset int64) error {
-	m.partitionReceivedSent++
-	m.lastPartitionRecvOff = offset
-	return nil
-}
-func (m *mockTransferClient) SendProgress(progress float64) error              { return nil }
-func (m *mockTransferClient) SendFileTransferComplete() error                  { return nil }
-func (m *mockTransferClient) SendMessageTransferComplete() error               { return nil }
-func (m *mockTransferClient) SendText(to, roomType, roomID, text string) error { return nil }
-func (m *mockTransferClient) SendWSChunk(to, roomType, roomID, chunk string) error {
-	return nil
+
+func testLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
 func TestNewTransferManager(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 	if tm == nil {
 		t.Fatal("NewTransferManager returned nil")
 	}
 }
 
+// TestControlMessages_SentViaDataChannel proves that transfer control messages
+// (request, accept/reject, text) are sent as JSON text frames on the data
+// channel, NOT over WebSocket. This is the critical behavioral test for the
+// wsFallback=false fix.
+func TestControlMessages_SentViaDataChannel(t *testing.T) {
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
+
+	// Create a temp file for SendFiles.
+	tmpDir := t.TempDir()
+	tmpFile := filepath.Join(tmpDir, "test.txt")
+	if err := os.WriteFile(tmpFile, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	// --- Test SendFiles sends "request" via data channel ---
+	if err := tm.SendFiles("peer-1", []string{tmpFile}); err != nil {
+		t.Fatalf("SendFiles failed: %v", err)
+	}
+
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "request" {
+		t.Errorf("SendFiles: expected [request] on data channel, got %v", types)
+	}
+
+	// Verify the request JSON structure.
+	var req pairdrop.Request
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &req); err != nil {
+		t.Fatalf("failed to parse request: %v", err)
+	}
+	if len(req.Header) != 1 || req.Header[0].Name != "test.txt" {
+		t.Errorf("request header = %+v, want [{Name:test.txt ...}]", req.Header)
+	}
+	if req.TotalSize != 5 {
+		t.Errorf("request totalSize = %d, want 5", req.TotalSize)
+	}
+
+	// --- Test AcceptTransfer sends "files-transfer-response" via data channel ---
+	dc.textMsgs = nil
+	if err := tm.AcceptTransfer("peer-1"); err != nil {
+		t.Fatalf("AcceptTransfer failed: %v", err)
+	}
+	types = dc.parsedMessages()
+	if len(types) != 1 || types[0] != "files-transfer-response" {
+		t.Errorf("AcceptTransfer: expected [files-transfer-response], got %v", types)
+	}
+
+	var resp pairdrop.FilesTransferResponse
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &resp); err != nil {
+		t.Fatalf("failed to parse response: %v", err)
+	}
+	if !resp.Accepted {
+		t.Error("expected accepted=true")
+	}
+
+	// --- Test RejectTransfer sends "files-transfer-response" via data channel ---
+	dc.textMsgs = nil
+	if err := tm.RejectTransfer("peer-1", "no thanks"); err != nil {
+		t.Fatalf("RejectTransfer failed: %v", err)
+	}
+	types = dc.parsedMessages()
+	if len(types) != 1 || types[0] != "files-transfer-response" {
+		t.Errorf("RejectTransfer: expected [files-transfer-response], got %v", types)
+	}
+
+	var rejResp pairdrop.FilesTransferResponse
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &rejResp); err != nil {
+		t.Fatalf("failed to parse reject response: %v", err)
+	}
+	if rejResp.Accepted {
+		t.Error("expected accepted=false")
+	}
+	if rejResp.Reason != "no thanks" {
+		t.Errorf("expected reason 'no thanks', got %q", rejResp.Reason)
+	}
+
+	// --- Test SendText sends "text" via data channel ---
+	dc.textMsgs = nil
+	if err := tm.SendText("peer-1", "hello world"); err != nil {
+		t.Fatalf("SendText failed: %v", err)
+	}
+	types = dc.parsedMessages()
+	if len(types) != 1 || types[0] != "text" {
+		t.Errorf("SendText: expected [text], got %v", types)
+	}
+}
+
+// TestIncomingControlMessages_ViaDataChannel proves that transfer control
+// messages arriving as text frames on the data channel are routed to the
+// correct callbacks on the TransferManager.
+func TestIncomingControlMessages_ViaDataChannel(t *testing.T) {
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
+
+	// Track callback invocations.
+	var gotRequest pairdrop.Request
+	var gotResponse pairdrop.FilesTransferResponse
+	var gotText pairdrop.Text
+	var gotMsgComplete bool
+	var mu sync.Mutex
+
+	tm.SetRequestCallback(func(peerID string, req pairdrop.Request) {
+		mu.Lock()
+		gotRequest = req
+		mu.Unlock()
+	})
+	tm.SetFilesTransferResponseCallback(func(peerID string, resp pairdrop.FilesTransferResponse) {
+		mu.Lock()
+		gotResponse = resp
+		mu.Unlock()
+	})
+	tm.SetTextCallback(func(peerID string, text pairdrop.Text) {
+		mu.Lock()
+		gotText = text
+		mu.Unlock()
+	})
+	tm.SetMessageTransferCompleteCallback(func(peerID string) {
+		mu.Lock()
+		gotMsgComplete = true
+		mu.Unlock()
+	})
+
+	// Simulate receiving a transfer request over the data channel.
+	reqJSON := `{"type":"request","header":[{"name":"photo.jpg","mime":"image/jpeg","size":1024}],"totalSize":1024}`
+	tm.HandleDataMessage("peer-1", []byte(reqJSON), true)
+
+	mu.Lock()
+	if len(gotRequest.Header) != 1 || gotRequest.Header[0].Name != "photo.jpg" {
+		t.Errorf("request callback: got %+v", gotRequest)
+	}
+	mu.Unlock()
+
+	// Simulate receiving an accept response.
+	respJSON := `{"type":"files-transfer-response","accepted":true}`
+	tm.HandleDataMessage("peer-1", []byte(respJSON), true)
+
+	mu.Lock()
+	if !gotResponse.Accepted {
+		t.Error("response callback: expected accepted=true")
+	}
+	mu.Unlock()
+
+	// Simulate receiving a text message.
+	textJSON := `{"type":"text","text":"aGVsbG8="}`
+	tm.HandleDataMessage("peer-1", []byte(textJSON), true)
+
+	mu.Lock()
+	if gotText.Text != "aGVsbG8=" {
+		t.Errorf("text callback: got %q, want 'aGVsbG8='", gotText.Text)
+	}
+	mu.Unlock()
+
+	// Simulate receiving message-transfer-complete.
+	completeJSON := `{"type":"message-transfer-complete"}`
+	tm.HandleDataMessage("peer-1", []byte(completeJSON), true)
+
+	mu.Lock()
+	if !gotMsgComplete {
+		t.Error("message-transfer-complete callback not invoked")
+	}
+	mu.Unlock()
+}
+
+// TestPartitionACK_ViaDataChannel proves that partition ACKs are sent via
+// data channel (sendControl) rather than WebSocket.
+func TestPartitionACK_ViaDataChannel(t *testing.T) {
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
+
+	// Simulate receiving a partition message over the data channel.
+	data := []byte(`{"type":"partition","offset":1048576}`)
+	tm.HandleDataMessage("peer-1", data, true)
+
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "partition-received" {
+		t.Errorf("expected [partition-received] on data channel, got %v", types)
+	}
+
+	// Verify the offset.
+	var pr pairdrop.PartitionReceived
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &pr); err != nil {
+		t.Fatalf("failed to parse partition-received: %v", err)
+	}
+	if pr.Offset != 1048576 {
+		t.Errorf("expected offset 1048576, got %d", pr.Offset)
+	}
+}
+
 func TestTransferManager_AcceptTransfer(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	if err := tm.AcceptTransfer("peer-1"); err != nil {
 		t.Fatalf("AcceptTransfer failed: %v", err)
 	}
-	if mock.responsesSent != 1 {
-		t.Errorf("expected 1 response sent, got %d", mock.responsesSent)
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "files-transfer-response" {
+		t.Errorf("expected [files-transfer-response], got %v", types)
 	}
-	if !mock.lastAccepted {
+
+	var resp pairdrop.FilesTransferResponse
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &resp); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !resp.Accepted {
 		t.Error("expected accepted=true")
 	}
 }
 
 func TestTransferManager_RejectTransfer(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	if err := tm.RejectTransfer("peer-1", "no thanks"); err != nil {
 		t.Fatalf("RejectTransfer failed: %v", err)
 	}
-	if mock.responsesSent != 1 {
-		t.Errorf("expected 1 response sent, got %d", mock.responsesSent)
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "files-transfer-response" {
+		t.Errorf("expected [files-transfer-response], got %v", types)
 	}
-	if mock.lastAccepted {
+
+	var resp pairdrop.FilesTransferResponse
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &resp); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if resp.Accepted {
 		t.Error("expected accepted=false")
 	}
 }
 
 func TestTransferManager_SendFiles(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Create a temp file.
 	tmpDir := t.TempDir()
@@ -205,8 +428,9 @@ func TestTransferManager_SendFiles(t *testing.T) {
 	if err := tm.SendFiles("peer-1", []string{tmpFile}); err != nil {
 		t.Fatalf("SendFiles failed: %v", err)
 	}
-	if mock.requestsSent != 1 {
-		t.Errorf("expected 1 request sent, got %d", mock.requestsSent)
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "request" {
+		t.Errorf("expected [request], got %v", types)
 	}
 	if tm.ActivePeerID() != "peer-1" {
 		t.Errorf("expected active peer peer-1, got %q", tm.ActivePeerID())
@@ -214,9 +438,8 @@ func TestTransferManager_SendFiles(t *testing.T) {
 }
 
 func TestTransferManager_ActivePeerID_Empty(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	if id := tm.ActivePeerID(); id != "" {
 		t.Errorf("expected empty active peer, got %q", id)
@@ -224,9 +447,10 @@ func TestTransferManager_ActivePeerID_Empty(t *testing.T) {
 }
 
 func TestTransferManager_ActivePeerID_Deterministic(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "test.txt")
@@ -256,9 +480,10 @@ func TestTransferManager_ActivePeerID_Deterministic(t *testing.T) {
 }
 
 func TestTransferManager_HandleDataMessage(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Sending a valid file-transfer-complete message should not panic.
 	data := []byte(`{"type":"file-transfer-complete"}`)
@@ -272,9 +497,8 @@ func TestHandleDataMessage_BinaryStartingWithBrace(t *testing.T) {
 	// Regression test: binary file data whose first byte is '{' (0x7B) must
 	// be written as a file chunk, not misrouted to the JSON message handler.
 	// The old code checked data[0] == '{' which would corrupt such files.
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	saveDir := t.TempDir()
 	tm.SetSaveDir(saveDir)
@@ -302,35 +526,40 @@ func TestHandleDataMessage_BinaryStartingWithBrace(t *testing.T) {
 func TestHandleDataMessage_TextFrameRoutedToHandler(t *testing.T) {
 	// Verify that text-frame messages (isString=true) are routed to the JSON
 	// message handler regardless of content.
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// A partition message sent as a text frame should trigger the ACK.
 	data := []byte(`{"type":"partition","offset":2097152}`)
 	tm.HandleDataMessage("peer-text", data, true)
 
-	if mock.partitionReceivedSent != 1 {
-		t.Errorf("expected 1 partition-received ACK, got %d", mock.partitionReceivedSent)
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "partition-received" {
+		t.Errorf("expected [partition-received], got %v", types)
 	}
-	if mock.lastPartitionRecvOff != 2097152 {
-		t.Errorf("expected offset 2097152, got %d", mock.lastPartitionRecvOff)
+
+	var pr pairdrop.PartitionReceived
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &pr); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if pr.Offset != 2097152 {
+		t.Errorf("expected offset 2097152, got %d", pr.Offset)
 	}
 }
 
 func TestTransferManager_SetConnection(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	// Setting nil connection should not panic.
 	tm.SetConnection(nil)
 }
 
 func TestTransferManager_SetProgressCallback(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	called := false
 	tm.SetProgressCallback(func(peerID string, fileIndex, fileTotal int, fileName string, progress float64, bytesDone, totalSize, fileBytesDone, fileTotalSize int64) {
@@ -359,40 +588,49 @@ func TestPartitionBoundaries(t *testing.T) {
 }
 
 func TestHandleMessage_Partition_SendsACK(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Simulate receiving a partition message over the data channel.
 	data := []byte(`{"type":"partition","offset":1048576}`)
 	tm.HandleDataMessage("peer-1", data, true)
 
-	if mock.partitionReceivedSent != 1 {
-		t.Errorf("expected 1 partition-received ACK sent, got %d", mock.partitionReceivedSent)
+	types := dc.parsedMessages()
+	if len(types) != 1 || types[0] != "partition-received" {
+		t.Errorf("expected [partition-received], got %v", types)
 	}
-	if mock.lastPartitionRecvOff != 1048576 {
-		t.Errorf("expected offset 1048576, got %d", mock.lastPartitionRecvOff)
+
+	var pr pairdrop.PartitionReceived
+	if err := json.Unmarshal([]byte(dc.textMsgs[0]), &pr); err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if pr.Offset != 1048576 {
+		t.Errorf("expected offset 1048576, got %d", pr.Offset)
 	}
 }
 
 func TestHandleMessage_PartitionReceived_NoACK(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Simulate receiving a partition-received ACK; should not send anything back.
 	data := []byte(`{"type":"partition-received","offset":1048576}`)
 	tm.HandleDataMessage("peer-1", data, true)
 
-	if mock.partitionReceivedSent != 0 {
-		t.Errorf("expected 0 partition-received sends, got %d", mock.partitionReceivedSent)
+	if len(dc.textMsgs) != 0 {
+		t.Errorf("expected 0 text messages sent, got %d", len(dc.textMsgs))
 	}
 }
 
 func TestTransferManager_CancelTransfer_CleansUpPeer(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Set up a pending transfer.
 	tmpDir := t.TempDir()
@@ -417,9 +655,10 @@ func TestTransferManager_CancelTransfer_CleansUpPeer(t *testing.T) {
 }
 
 func TestTransferManager_CancelTransfer_AllPeers(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "test.txt")
@@ -440,13 +679,10 @@ func TestTransferManager_CancelTransfer_AllPeers(t *testing.T) {
 }
 
 func TestTransferManager_CancelTransfer_StopsSendGoroutine(t *testing.T) {
-	// blockingClient blocks on Send to give us time to cancel.
-	mock := &blockingTransferClient{
-		mockTransferClient: mockTransferClient{},
-		sendGate:           make(chan struct{}),
-	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Create a large-ish file so the goroutine has multiple chunks to send.
 	tmpDir := t.TempDir()
@@ -459,19 +695,6 @@ func TestTransferManager_CancelTransfer_StopsSendGoroutine(t *testing.T) {
 	if err := tm.SendFiles("peer-1", []string{tmpFile}); err != nil {
 		t.Fatalf("SendFiles failed: %v", err)
 	}
-
-	// Simulate the peer accepting: call SendNextFile which spawns the goroutine.
-	// We need a mock connection that tracks send calls.
-	mockConn := &mockConnection{}
-	tm.SetConnection(nil) // we'll inject via the struct directly
-	tm.mu.Lock()
-	tm.conn = nil
-	tm.mu.Unlock()
-
-	// We can't use a real webrtc.Connection, so we test via the context
-	// cancellation path. The goroutine will hit conn==nil and return after
-	// the first chunk. Instead, let's test that the context is properly
-	// canceled and that the peer state is cleaned up.
 
 	// Manually set up the context as SendNextFile would.
 	tm.mu.Lock()
@@ -490,14 +713,13 @@ func TestTransferManager_CancelTransfer_StopsSendGoroutine(t *testing.T) {
 	default:
 		t.Error("expected context to be canceled after CancelTransfer")
 	}
-
-	_ = mockConn // used only to show the test pattern
 }
 
 func TestTransferManager_CancelTransfer_DoubleCancel(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "test.txt")
@@ -522,13 +744,10 @@ func TestTransferManager_CancelTransfer_DoubleCancel(t *testing.T) {
 }
 
 func TestTransferManager_SendNextFile_RespectsCancel(t *testing.T) {
-	var sendCount atomic.Int64
-	mock := &countingTransferClient{
-		mockTransferClient: mockTransferClient{},
-		completeSent:       &sendCount,
-	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Create a file.
 	tmpDir := t.TempDir()
@@ -550,19 +769,40 @@ func TestTransferManager_SendNextFile_RespectsCancel(t *testing.T) {
 	tm.cancelFn = func() {} // no-op since already canceled
 	tm.mu.Unlock()
 
+	// Record text messages before calling sendLoop.
+	dc.mu.Lock()
+	before := len(dc.textMsgs)
+	dc.mu.Unlock()
+
 	// Call sendLoop directly with the pre-canceled context.
 	// It should exit immediately without sending any file-transfer-complete.
-	tm.sendLoop("peer-1", ctx, nil)
+	tm.sendLoop("peer-1", ctx, dc)
 
-	if sendCount.Load() != 0 {
-		t.Errorf("expected 0 file-transfer-complete calls after cancel, got %d", sendCount.Load())
+	dc.mu.Lock()
+	after := len(dc.textMsgs)
+	dc.mu.Unlock()
+
+	// The only message that could be sent is the file header before the
+	// cancel check. No file-transfer-complete or message-transfer-complete
+	// should have been sent.
+	for i := before; i < after; i++ {
+		var wrapper struct {
+			Type string `json:"type"`
+		}
+		dc.mu.Lock()
+		_ = json.Unmarshal([]byte(dc.textMsgs[i]), &wrapper)
+		dc.mu.Unlock()
+		if wrapper.Type == "file-transfer-complete" || wrapper.Type == "message-transfer-complete" {
+			t.Errorf("unexpected %q message sent after cancel", wrapper.Type)
+		}
 	}
 }
 
 func TestTransferManager_SendNextFile_NoOpWhenGoroutineRunning(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	tmpDir := t.TempDir()
 	tmpFile := filepath.Join(tmpDir, "test.txt")
@@ -577,6 +817,16 @@ func TestTransferManager_SendNextFile_NoOpWhenGoroutineRunning(t *testing.T) {
 	// Simulate a goroutine already running by setting cancelFn.
 	tm.mu.Lock()
 	tm.cancelFn = func() {}
+	dc.mu.Lock()
+	headersBefore := 0
+	for _, msg := range dc.textMsgs {
+		var w struct{ Type string }
+		_ = json.Unmarshal([]byte(msg), &w)
+		if w.Type == "header" {
+			headersBefore++
+		}
+	}
+	dc.mu.Unlock()
 	tm.mu.Unlock()
 
 	// SendNextFile should return immediately without launching another goroutine.
@@ -584,22 +834,27 @@ func TestTransferManager_SendNextFile_NoOpWhenGoroutineRunning(t *testing.T) {
 		t.Fatalf("SendNextFile should not error: %v", err)
 	}
 
-	// The file header count should be 0 (beyond what SendFiles already sent)
-	// because SendNextFile was a no-op.
-	if mock.headersSent != 0 {
-		t.Errorf("expected 0 headers sent (no-op), got %d", mock.headersSent)
+	// No new header messages should have been sent.
+	dc.mu.Lock()
+	headersAfter := 0
+	for _, msg := range dc.textMsgs {
+		var w struct{ Type string }
+		_ = json.Unmarshal([]byte(msg), &w)
+		if w.Type == "header" {
+			headersAfter++
+		}
+	}
+	dc.mu.Unlock()
+	if headersAfter != headersBefore {
+		t.Errorf("expected no new headers sent (no-op), got %d new", headersAfter-headersBefore)
 	}
 }
 
 func TestTransferManager_SendLoop_MultipleFiles(t *testing.T) {
-	var fileCompletions atomic.Int64
-	var msgCompletions atomic.Int64
-	mock := &fullCountingClient{
-		fileComplete: &fileCompletions,
-		msgComplete:  &msgCompletions,
-	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 
 	// Create 3 small files.
 	tmpDir := t.TempDir()
@@ -616,9 +871,7 @@ func TestTransferManager_SendLoop_MultipleFiles(t *testing.T) {
 		t.Fatalf("SendFiles failed: %v", err)
 	}
 
-	// SendNextFile launches sendLoop as a single goroutine. conn is nil,
-	// so sendFile will fail on the first chunk, but the goroutine still
-	// exercises the loop structure and terminates cleanly.
+	// SendNextFile launches sendLoop as a single goroutine.
 	if err := tm.SendNextFile("peer-1"); err != nil {
 		t.Fatalf("SendNextFile failed: %v", err)
 	}
@@ -635,59 +888,9 @@ func TestTransferManager_SendLoop_MultipleFiles(t *testing.T) {
 	}
 }
 
-// blockingTransferClient extends mockTransferClient with a gated send.
-type blockingTransferClient struct {
-	mockTransferClient
-	sendGate chan struct{}
-}
-
-// countingTransferClient counts SendFileTransferComplete calls atomically.
-type countingTransferClient struct {
-	mockTransferClient
-	completeSent *atomic.Int64
-}
-
-func (m *countingTransferClient) SendFileTransferComplete() error {
-	m.completeSent.Add(1)
-	return nil
-}
-
-// fullCountingClient counts per-file and message-transfer-complete calls.
-type fullCountingClient struct {
-	mockTransferClient
-	fileComplete *atomic.Int64
-	msgComplete  *atomic.Int64
-}
-
-func (m *fullCountingClient) SendFileTransferComplete() error {
-	m.fileComplete.Add(1)
-	return nil
-}
-
-func (m *fullCountingClient) SendMessageTransferComplete() error {
-	m.msgComplete.Add(1)
-	return nil
-}
-
-// mockConnection is a stand-in for webrtc.Connection in tests.
-type mockConnection struct {
-	mu     sync.Mutex
-	chunks [][]byte
-}
-
-func (m *mockConnection) Send(data []byte) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	chunk := make([]byte, len(data))
-	copy(chunk, data)
-	m.chunks = append(m.chunks, chunk)
-	return nil
-}
-
 func TestTransferManager_OnFileComplete_UsesActualBytes(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 	tm.SetSaveDir(t.TempDir())
 
 	peerID := "peer-partial"
@@ -719,9 +922,8 @@ func TestTransferManager_OnFileComplete_UsesActualBytes(t *testing.T) {
 }
 
 func TestTransferManager_ClearRecvPeer(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 	saveDir := t.TempDir()
 	tm.SetSaveDir(saveDir)
 
@@ -772,9 +974,8 @@ func TestTransferManager_ClearRecvPeer(t *testing.T) {
 }
 
 func TestTransferManager_ClearRecvPeer_NoOp(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	// Clearing a non-existent peer should not panic.
 	tm.ClearRecvPeer("nonexistent-peer")
@@ -859,9 +1060,8 @@ func TestSafeDest_ResultIsInSaveDir(t *testing.T) {
 }
 
 func TestTransferManager_SendComplete_CleansPeerEntry(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	// Simulate a peer transfer that has finished sending all files.
 	tm.mu.Lock()
@@ -898,9 +1098,8 @@ func TestTransferManager_SendComplete_CleansPeerEntry(t *testing.T) {
 }
 
 func TestTransferManager_ConcurrentPeerReceive(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	saveDir := t.TempDir()
 	tm.SetSaveDir(saveDir)
@@ -954,9 +1153,10 @@ func TestTransferManager_ConcurrentPeerReceive(t *testing.T) {
 }
 
 func TestTransferManager_Reset(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
+	dc := &mockDataChannel{}
+	tm.SetConnection(dc)
 	saveDir := t.TempDir()
 	tm.SetSaveDir(saveDir)
 
@@ -1029,9 +1229,8 @@ func TestTransferManager_Reset(t *testing.T) {
 }
 
 func TestTransferManager_Reset_Idempotent(t *testing.T) {
-	mock := &mockTransferClient{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	tm := NewTransferManager(mock, logger)
+	logger := testLogger()
+	tm := NewTransferManager(logger)
 
 	// Calling Reset on a fresh manager should not panic.
 	tm.Reset()
@@ -1106,24 +1305,8 @@ func TestUniquePath(t *testing.T) {
 	})
 
 	t.Run("error on collision limit", func(t *testing.T) {
-		// We can't create 10,000 files in a test, so we use a custom stat
-		// approach: create only the base file, and mock the rest by creating
-		// files 1..9999 to force the limit. Instead, since that's too many
-		// files, we verify the function returns an error by checking its
-		// behavior with all slots taken. We'll test with a smaller scenario
-		// to confirm the error path compiles and works conceptually.
-		//
-		// A practical test: create a directory where stat always succeeds
-		// by using a path that exists. Since we can't easily create 10K
-		// files, we trust the loop logic and test the error return type.
 		dir := t.TempDir()
 		path := filepath.Join(dir, "file.txt")
-
-		// Create the base file and files 1..9999.
-		// This would be too slow with real files, so instead we verify
-		// that the function signature returns an error.
-		// The key behavioral guarantee: uniquePath never returns the
-		// original path when collisions exist (it returns error instead).
 		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -1162,3 +1345,6 @@ func TestSanitizeFilename(t *testing.T) {
 		})
 	}
 }
+
+// Unused variable suppressors for removed types.
+var _ = (*atomic.Int64)(nil)

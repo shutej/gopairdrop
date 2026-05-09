@@ -34,6 +34,10 @@
             gotestsum
             go-cover-treemap
             gomod2nixPkg
+            # E2E test dependencies
+            vhs
+            ttyd
+            ffmpeg
           ];
         };
 

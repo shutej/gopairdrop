@@ -2,7 +2,6 @@ package pairdrop
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -114,20 +113,6 @@ func defaultEvents() ClientEvents {
 		Error:                    makeCh[error](),
 		Close:                    makeCh[struct{}](),
 	}
-}
-
-// TransferClient is the subset of Client methods used by TransferManager.
-type TransferClient interface {
-	SendRequest(header []FileHeaderItem, totalSize int64, thumbnailDataURL string) error
-	SendFilesTransferResponse(accepted bool, reason string) error
-	SendFileHeader(name string, mime string, size int64) error
-	SendPartition(offset int64) error
-	SendPartitionReceived(offset int64) error
-	SendProgress(progress float64) error
-	SendFileTransferComplete() error
-	SendMessageTransferComplete() error
-	SendText(to, roomType, roomID, text string) error
-	SendWSChunk(to, roomType, roomID, chunk string) error
 }
 
 // Client is a PairDrop WebSocket client.
@@ -377,98 +362,11 @@ func (c *Client) SendSignal(to, roomType, roomID string, sdp *SessionDescription
 	})
 }
 
-// SendRequest initiates a file transfer request.
-func (c *Client) SendRequest(header []FileHeaderItem, totalSize int64, thumbnailDataURL string) error {
-	return c.Send(Request{
-		Type:             MessageRequest,
-		Header:           header,
-		TotalSize:        totalSize,
-		ImagesOnly:       false,
-		ThumbnailDataURL: thumbnailDataURL,
-	})
-}
-
-// SendFilesTransferResponse responds to a file transfer request.
-func (c *Client) SendFilesTransferResponse(accepted bool, reason string) error {
-	return c.Send(FilesTransferResponse{
-		Type:     MessageFilesTransferResponse,
-		Accepted: accepted,
-		Reason:   reason,
-	})
-}
-
-// SendFileHeader sends a file header before streaming chunks.
-func (c *Client) SendFileHeader(name string, mime string, size int64) error {
-	return c.Send(FileHeader{
-		Type: MessageHeader,
-		Size: size,
-		Name: name,
-		MIME: mime,
-	})
-}
-
-// SendPartition signals a partition boundary.
-func (c *Client) SendPartition(offset int64) error {
-	return c.Send(Partition{
-		Type:   MessagePartition,
-		Offset: offset,
-	})
-}
-
-// SendPartitionReceived acknowledges a partition boundary.
-func (c *Client) SendPartitionReceived(offset int64) error {
-	return c.Send(PartitionReceived{
-		Type:   MessagePartitionReceived,
-		Offset: offset,
-	})
-}
-
-// SendProgress reports transfer progress.
-func (c *Client) SendProgress(progress float64) error {
-	return c.Send(Progress{
-		Type:     MessageProgress,
-		Progress: progress,
-	})
-}
-
-// SendFileTransferComplete signals file transfer completion.
-func (c *Client) SendFileTransferComplete() error {
-	return c.Send(FileTransferComplete{Type: MessageFileTransferComplete})
-}
-
-// SendMessageTransferComplete signals all messages are done.
-func (c *Client) SendMessageTransferComplete() error {
-	return c.Send(MessageTransferComplete{Type: MessageMessageTransferComplete})
-}
-
-// SendText sends a text message to a specific peer.
-func (c *Client) SendText(to, roomType, roomID, text string) error {
-	encoded := base64.StdEncoding.EncodeToString([]byte(text))
-	return c.Send(Text{
-		Type:     MessageText,
-		To:       to,
-		RoomType: roomType,
-		RoomID:   roomID,
-		Text:     encoded,
-	})
-}
-
 // SendDisplayNameChanged sends a display name change to the server.
 func (c *Client) SendDisplayNameChanged(displayName string) error {
 	return c.Send(DisplayNameChanged{
 		Type:        MessageDisplayNameChanged,
 		DisplayName: displayName,
-	})
-}
-
-// SendWSChunk sends a base64-encoded chunk over WebSocket fallback.
-func (c *Client) SendWSChunk(to, roomType, roomID, chunk string) error {
-	return c.Send(WSChunk{
-		Type:     MessageWSChunk,
-		To:       to,
-		RoomType: roomType,
-		RoomID:   roomID,
-		Chunk:    chunk,
 	})
 }
 
@@ -584,19 +482,24 @@ func (c *Client) dispatch(msg any) {
 	case *Signal:
 		dispatchCritical(c, c.events.Signal, *m, string(MessageSignal))
 
-	// --- Critical: file transfer protocol ---
+	// --- Non-critical: file transfer protocol (now via data channel) ---
+	// These messages are only relayed over WebSocket when wsFallback=true
+	// on the server. On pairdrop.net (wsFallback=false), they never arrive
+	// here — transfer control messages come via the WebRTC data channel
+	// and are handled by TransferManager callbacks. Kept as non-critical
+	// dispatch for backward compatibility with wsFallback servers.
 	case *Request:
-		dispatchCritical(c, c.events.Request, *m, string(MessageRequest))
+		dispatchNonCritical(c, c.events.Request, *m, string(MessageRequest))
 	case *FilesTransferResponse:
-		dispatchCritical(c, c.events.FilesTransferResponse, *m, string(MessageFilesTransferResponse))
+		dispatchNonCritical(c, c.events.FilesTransferResponse, *m, string(MessageFilesTransferResponse))
 	case *FileHeader:
-		dispatchCritical(c, c.events.FileHeader, *m, string(MessageHeader))
+		dispatchNonCritical(c, c.events.FileHeader, *m, string(MessageHeader))
 	case *PartitionReceived:
-		dispatchCritical(c, c.events.PartitionReceived, *m, string(MessagePartitionReceived))
+		dispatchNonCritical(c, c.events.PartitionReceived, *m, string(MessagePartitionReceived))
 	case *FileTransferComplete:
-		dispatchCritical(c, c.events.FileTransferComplete, *m, string(MessageFileTransferComplete))
+		dispatchNonCritical(c, c.events.FileTransferComplete, *m, string(MessageFileTransferComplete))
 	case *MessageTransferComplete:
-		dispatchCritical(c, c.events.MessageTransferComplete, *m, string(MessageMessageTransferComplete))
+		dispatchNonCritical(c, c.events.MessageTransferComplete, *m, string(MessageMessageTransferComplete))
 
 	// --- Critical: pairing flow ---
 	case *PairDeviceInitiated:

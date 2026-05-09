@@ -38,6 +38,9 @@ __test_cache__/
 .DS_Store
 Thumbs.db
 
+# E2E test artifacts
+test/e2e/output/
+
 # Vibes
 .opencode/
 .pi/

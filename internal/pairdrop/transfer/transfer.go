@@ -13,8 +13,31 @@ import (
 	"sync"
 
 	"github.com/gopairdrop/gopairdrop/internal/pairdrop"
-	"github.com/gopairdrop/gopairdrop/internal/webrtc"
 )
+
+// DataChannel is the interface for sending data over a WebRTC data channel.
+// *webrtc.Connection satisfies this interface.
+type DataChannel interface {
+	Send(data []byte) error
+	SendText(text string) error
+}
+
+// RequestCallback is called when an incoming transfer request arrives via the data channel.
+type RequestCallback func(peerID string, req pairdrop.Request)
+
+// FilesTransferResponseCallback is called when a transfer accept/reject arrives via the data channel.
+type FilesTransferResponseCallback func(peerID string, resp pairdrop.FilesTransferResponse)
+
+// TextCallback is called when a text message arrives via the data channel.
+type TextCallback func(peerID string, text pairdrop.Text)
+
+// MessageTransferCompleteCallback is called when all files in a transfer are done.
+type MessageTransferCompleteCallback func(peerID string)
+
+// SendCompleteCallback is called when the sender finishes sending all files.
+// This fires locally on the sending side after the last file and
+// message-transfer-complete message have been sent to the remote peer.
+type SendCompleteCallback func(peerID string)
 
 const (
 	chunkSize     = 64 * 1024       // 64KB chunks
@@ -39,11 +62,15 @@ type PeerReceive struct {
 
 // TransferManager handles file and text transfers.
 type TransferManager struct {
-	conn         *webrtc.Connection
-	client       pairdrop.TransferClient
+	conn         DataChannel
 	logger       *slog.Logger
 	handler      *MessageHandler
 	progressCB   ProgressCallback
+	requestCB    RequestCallback
+	responseCB   FilesTransferResponseCallback
+	textCB       TextCallback
+	msgCompCB    MessageTransferCompleteCallback
+	sendCompCB   SendCompleteCallback
 	saveDir      string // directory for saving received files
 	mu           sync.Mutex
 	peers        map[string]*PeerTransfer
@@ -68,9 +95,8 @@ type PeerTransfer struct {
 
 // NewTransferManager creates a new transfer manager.
 // The connection can be set later via SetConnection before sending files.
-func NewTransferManager(client pairdrop.TransferClient, logger *slog.Logger) *TransferManager {
+func NewTransferManager(logger *slog.Logger) *TransferManager {
 	tm := &TransferManager{
-		client:    client,
 		logger:    logger,
 		peers:     make(map[string]*PeerTransfer),
 		recvPeers: make(map[string]*PeerReceive),
@@ -95,8 +121,8 @@ func (tm *TransferManager) SaveDir() string {
 	return tm.saveDir
 }
 
-// SetConnection sets the WebRTC connection used for sending data channel chunks.
-func (tm *TransferManager) SetConnection(conn *webrtc.Connection) {
+// SetConnection sets the WebRTC connection used for sending data over the data channel.
+func (tm *TransferManager) SetConnection(conn DataChannel) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	tm.conn = conn
@@ -122,6 +148,60 @@ func (tm *TransferManager) SetProgressCallback(cb ProgressCallback) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 	tm.progressCB = cb
+}
+
+// SetRequestCallback sets the callback for incoming transfer requests.
+func (tm *TransferManager) SetRequestCallback(cb RequestCallback) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.requestCB = cb
+}
+
+// SetFilesTransferResponseCallback sets the callback for transfer accept/reject.
+func (tm *TransferManager) SetFilesTransferResponseCallback(cb FilesTransferResponseCallback) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.responseCB = cb
+}
+
+// SetTextCallback sets the callback for incoming text messages.
+func (tm *TransferManager) SetTextCallback(cb TextCallback) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.textCB = cb
+}
+
+// SetMessageTransferCompleteCallback sets the callback for transfer completion.
+func (tm *TransferManager) SetMessageTransferCompleteCallback(cb MessageTransferCompleteCallback) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.msgCompCB = cb
+}
+
+// SetSendCompleteCallback sets the callback for sender-side transfer completion.
+func (tm *TransferManager) SetSendCompleteCallback(cb SendCompleteCallback) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.sendCompCB = cb
+}
+
+// sendControl marshals a struct to JSON and sends it as a text frame on the
+// data channel. This is the correct transport for all transfer control messages
+// (request, response, header, partition, text, etc.) — the PairDrop server
+// only relays "signal" messages over WebSocket; all other relay types are
+// gated behind wsFallback which is false on pairdrop.net.
+func (tm *TransferManager) sendControl(msg any) error {
+	data, err := json.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("marshal control message: %w", err)
+	}
+	tm.mu.Lock()
+	conn := tm.conn
+	tm.mu.Unlock()
+	if conn == nil {
+		return fmt.Errorf("no data channel connection")
+	}
+	return conn.SendText(string(data))
 }
 
 // SendFiles initiates a file transfer to the given peer.
@@ -157,8 +237,12 @@ func (tm *TransferManager) SendFiles(peerID string, filePaths []string) error {
 	tm.activePeerID = peerID
 	tm.mu.Unlock()
 
-	// Send transfer request.
-	if err := tm.client.SendRequest(files, totalSize, ""); err != nil {
+	// Send transfer request over the data channel.
+	if err := tm.sendControl(pairdrop.Request{
+		Type:      pairdrop.MessageRequest,
+		Header:    files,
+		TotalSize: totalSize,
+	}); err != nil {
 		return fmt.Errorf("send request: %w", err)
 	}
 
@@ -166,19 +250,29 @@ func (tm *TransferManager) SendFiles(peerID string, filePaths []string) error {
 	return nil
 }
 
-// SendText sends a text message to a peer.
-func (tm *TransferManager) SendText(peerID, roomType, roomID, text string) error {
-	return tm.client.SendText(peerID, roomType, roomID, text)
+// SendText sends a text message to a peer via the data channel.
+func (tm *TransferManager) SendText(peerID, text string) error {
+	return tm.sendControl(pairdrop.Text{
+		Type: pairdrop.MessageText,
+		Text: text,
+	})
 }
 
 // AcceptTransfer accepts an incoming file transfer from the given peer.
 func (tm *TransferManager) AcceptTransfer(peerID string) error {
-	return tm.client.SendFilesTransferResponse(true, "")
+	return tm.sendControl(pairdrop.FilesTransferResponse{
+		Type:     pairdrop.MessageFilesTransferResponse,
+		Accepted: true,
+	})
 }
 
 // RejectTransfer rejects an incoming file transfer.
 func (tm *TransferManager) RejectTransfer(peerID string, reason string) error {
-	return tm.client.SendFilesTransferResponse(false, reason)
+	return tm.sendControl(pairdrop.FilesTransferResponse{
+		Type:     pairdrop.MessageFilesTransferResponse,
+		Accepted: false,
+		Reason:   reason,
+	})
 }
 
 // ActivePeerID returns the peer ID of the active transfer, or empty string.
@@ -226,7 +320,7 @@ func (tm *TransferManager) SendNextFile(peerID string) error {
 
 // sendLoop streams all pending files for a peer in a single goroutine.
 // It dequeues files under the lock, sends each one, and cleans up when done.
-func (tm *TransferManager) sendLoop(peerID string, ctx context.Context, conn *webrtc.Connection) {
+func (tm *TransferManager) sendLoop(peerID string, ctx context.Context, conn DataChannel) {
 	buf := make([]byte, chunkSize)
 
 	for {
@@ -237,8 +331,12 @@ func (tm *TransferManager) sendLoop(peerID string, ctx context.Context, conn *we
 			// No more files — clean up and send transfer-complete.
 			tm.cancelFn = nil
 			delete(tm.peers, peerID)
+			cb := tm.sendCompCB
 			tm.mu.Unlock()
-			_ = tm.client.SendMessageTransferComplete()
+			_ = tm.sendControl(pairdrop.MessageTransferComplete{Type: pairdrop.MessageMessageTransferComplete})
+			if cb != nil {
+				cb(peerID)
+			}
 			return
 		}
 
@@ -264,7 +362,12 @@ func (tm *TransferManager) sendLoop(peerID string, ctx context.Context, conn *we
 		}
 
 		// Send file header.
-		if err := tm.client.SendFileHeader(currentFile.Name, currentFile.MIME, currentFile.Size); err != nil {
+		if err := tm.sendControl(pairdrop.FileHeader{
+			Type: pairdrop.MessageHeader,
+			Name: currentFile.Name,
+			MIME: currentFile.MIME,
+			Size: currentFile.Size,
+		}); err != nil {
 			tm.logger.Error("failed to send header", "error", err)
 			return
 		}
@@ -295,7 +398,7 @@ func (tm *TransferManager) sendLoop(peerID string, ctx context.Context, conn *we
 func (tm *TransferManager) sendFile(
 	peerID string,
 	ctx context.Context,
-	conn *webrtc.Connection,
+	conn DataChannel,
 	pt *PeerTransfer,
 	fileInfo pairdrop.FileHeaderItem,
 	openPath string,
@@ -341,7 +444,10 @@ func (tm *TransferManager) sendFile(
 
 			// Send partition ACK at every 1MB.
 			if partitionOffset >= partitionSize {
-				if partErr := tm.client.SendPartition(pt.bytesSent); partErr != nil {
+				if partErr := tm.sendControl(pairdrop.Partition{
+					Type:   pairdrop.MessagePartition,
+					Offset: pt.bytesSent,
+				}); partErr != nil {
 					tm.logger.Error("failed to send partition", "error", partErr)
 					return false
 				}
@@ -375,7 +481,7 @@ func (tm *TransferManager) sendFile(
 	}
 
 	// Send file-transfer-complete for this file.
-	if err := tm.client.SendFileTransferComplete(); err != nil {
+	if err := tm.sendControl(pairdrop.FileTransferComplete{Type: pairdrop.MessageFileTransferComplete}); err != nil {
 		tm.logger.Error("failed to send complete", "error", err)
 		return false
 	}
@@ -567,7 +673,10 @@ func (tm *TransferManager) OnFileComplete(peerID string) {
 // can proceed.
 func (tm *TransferManager) OnPartition(peerID string, offset int64) {
 	tm.logger.Info("received partition", "peer", peerID, "offset", offset)
-	if err := tm.client.SendPartitionReceived(offset); err != nil {
+	if err := tm.sendControl(pairdrop.PartitionReceived{
+		Type:   pairdrop.MessagePartitionReceived,
+		Offset: offset,
+	}); err != nil {
 		tm.logger.Error("failed to send partition-received ACK", "peer", peerID, "error", err)
 	}
 }
@@ -576,6 +685,46 @@ func (tm *TransferManager) OnPartition(peerID string, offset int64) {
 // remote peer. This unblocks the sender's flow control for the next partition.
 func (tm *TransferManager) OnPartitionReceived(peerID string, offset int64) {
 	tm.logger.Info("received partition ACK", "peer", peerID, "offset", offset)
+}
+
+// OnRequest is called when a transfer request arrives via the data channel.
+func (tm *TransferManager) OnRequest(peerID string, req pairdrop.Request) {
+	tm.mu.Lock()
+	cb := tm.requestCB
+	tm.mu.Unlock()
+	if cb != nil {
+		cb(peerID, req)
+	}
+}
+
+// OnFilesTransferResponse is called when a transfer accept/reject arrives via the data channel.
+func (tm *TransferManager) OnFilesTransferResponse(peerID string, resp pairdrop.FilesTransferResponse) {
+	tm.mu.Lock()
+	cb := tm.responseCB
+	tm.mu.Unlock()
+	if cb != nil {
+		cb(peerID, resp)
+	}
+}
+
+// OnText is called when a text message arrives via the data channel.
+func (tm *TransferManager) OnText(peerID string, text pairdrop.Text) {
+	tm.mu.Lock()
+	cb := tm.textCB
+	tm.mu.Unlock()
+	if cb != nil {
+		cb(peerID, text)
+	}
+}
+
+// OnMessageTransferComplete is called when all files in a transfer are done.
+func (tm *TransferManager) OnMessageTransferComplete(peerID string) {
+	tm.mu.Lock()
+	cb := tm.msgCompCB
+	tm.mu.Unlock()
+	if cb != nil {
+		cb(peerID)
+	}
 }
 
 // writeChunk writes a binary chunk to the receive file for the given peer.
@@ -717,6 +866,10 @@ type TransferReceiver interface {
 	OnFileComplete(peerID string)
 	OnPartition(peerID string, offset int64)
 	OnPartitionReceived(peerID string, offset int64)
+	OnRequest(peerID string, req pairdrop.Request)
+	OnFilesTransferResponse(peerID string, resp pairdrop.FilesTransferResponse)
+	OnText(peerID string, text pairdrop.Text)
+	OnMessageTransferComplete(peerID string)
 }
 
 // MessageHandler processes incoming data channel messages.
@@ -767,5 +920,28 @@ func (h *MessageHandler) HandleMessage(peerID string, data []byte) {
 			return
 		}
 		h.transfer.OnPartitionReceived(peerID, p.Offset)
+	case string(pairdrop.MessageRequest):
+		var req pairdrop.Request
+		if err := json.Unmarshal(data, &req); err != nil {
+			h.logger.Warn("failed to parse request message", "error", err)
+			return
+		}
+		h.transfer.OnRequest(peerID, req)
+	case string(pairdrop.MessageFilesTransferResponse):
+		var resp pairdrop.FilesTransferResponse
+		if err := json.Unmarshal(data, &resp); err != nil {
+			h.logger.Warn("failed to parse files-transfer-response", "error", err)
+			return
+		}
+		h.transfer.OnFilesTransferResponse(peerID, resp)
+	case string(pairdrop.MessageText):
+		var txt pairdrop.Text
+		if err := json.Unmarshal(data, &txt); err != nil {
+			h.logger.Warn("failed to parse text message", "error", err)
+			return
+		}
+		h.transfer.OnText(peerID, txt)
+	case string(pairdrop.MessageMessageTransferComplete):
+		h.transfer.OnMessageTransferComplete(peerID)
 	}
 }

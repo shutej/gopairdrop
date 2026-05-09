@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"flag"
 	"fmt"
 	"log/slog"
 	"math"
@@ -17,8 +18,23 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-		Level: slog.LevelWarn,
+	flagName := flag.String("name", "", "display name to use on the network")
+	flagRoom := flag.String("room", "", "public room code to join on startup (5 characters)")
+	flag.Parse()
+
+	logLevel := slog.LevelWarn
+	logDest := os.Stderr
+	if os.Getenv("GOPAIRDROP_DEBUG") != "" {
+		logLevel = slog.LevelDebug
+		if logFile := os.Getenv("GOPAIRDROP_LOGFILE"); logFile != "" {
+			if f, err := os.OpenFile(logFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				logDest = f
+				defer func() { _ = f.Close() }()
+			}
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(logDest, &slog.HandlerOptions{
+		Level: logLevel,
 	}))
 
 	// Initialize paired device persistence.
@@ -48,7 +64,7 @@ func main() {
 	}
 	defer client.Close()
 
-	go bridgeEvents(app, client, store, logger)
+	go bridgeEvents(app, client, store, logger, *flagName, *flagRoom)
 
 	p := tea.NewProgram(app)
 	if _, err := p.Run(); err != nil {
@@ -184,8 +200,8 @@ func reconnectBackoff(attempt int) time.Duration {
 	return delay
 }
 
-func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger) {
-	tm := transfer.NewTransferManager(client, logger)
+func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger, flagName, flagRoom string) {
+	tm := transfer.NewTransferManager(logger)
 
 	// Resolve the download directory for received files.
 	downloadDir, err := transfer.DefaultDownloadDir()
@@ -240,6 +256,91 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 		})
 	})
 
+	// Wire data-channel transfer callbacks. These replace the WebSocket event
+	// cases that were previously in runEventLoop — with wsFallback=false on
+	// pairdrop.net, the server drops all relay messages except "signal", so
+	// transfer control messages now arrive via the WebRTC data channel.
+	tm.SetRequestCallback(func(peerID string, req pairdrop.Request) {
+		files := make([]tui.FileInfo, len(req.Header))
+		for i, h := range req.Header {
+			files[i] = tui.FileInfo{
+				Name: h.Name,
+				MIME: h.MIME,
+				Size: h.Size,
+			}
+		}
+		peerName := resolveName(peerID)
+		active.set(peerID, peerName, files, tui.DirRecv)
+		app.Send(tui.TransferRequestMsg{
+			PeerID:    peerID,
+			PeerName:  peerName,
+			Files:     files,
+			TotalSize: req.TotalSize,
+		})
+	})
+
+	tm.SetFilesTransferResponseCallback(func(peerID string, resp pairdrop.FilesTransferResponse) {
+		if resp.Accepted {
+			activePeerID, _, _, _ := active.get()
+			if activePeerID != "" {
+				go func() {
+					if err := tm.SendNextFile(activePeerID); err != nil {
+						logger.Warn("failed to send file", "error", err)
+						app.Send(tui.TransferFailedMsg{
+							PeerID: activePeerID,
+							Error:  err.Error(),
+						})
+					}
+				}()
+			}
+		} else {
+			activePeerID, _, _, _ := active.get()
+			app.Send(tui.TransferFailedMsg{
+				PeerID: activePeerID,
+				Error:  "Transfer rejected: " + resp.Reason,
+			})
+			active.clear()
+		}
+	})
+
+	tm.SetTextCallback(func(peerID string, text pairdrop.Text) {
+		decoded, err := base64.StdEncoding.DecodeString(text.Text)
+		if err != nil {
+			logger.Warn("failed to decode text message", "error", err)
+			return
+		}
+		app.Send(tui.TextReceivedMsg{
+			Text: string(decoded),
+		})
+	})
+
+	tm.SetMessageTransferCompleteCallback(func(peerID string) {
+		activePeerID, peerName, files, dir := active.get()
+		app.Send(tui.TransferCompleteMsg{
+			PeerID:    activePeerID,
+			PeerName:  peerName,
+			Direction: dir,
+			Files:     files,
+			SaveDir:   tm.SaveDir(),
+		})
+		tm.ClearRecvPeer(activePeerID)
+		active.clear()
+	})
+
+	// Fire sender-side completion when all files have been sent and the
+	// message-transfer-complete message has been delivered to the remote peer.
+	tm.SetSendCompleteCallback(func(peerID string) {
+		activePeerID, peerName, files, dir := active.get()
+		app.Send(tui.TransferCompleteMsg{
+			PeerID:    activePeerID,
+			PeerName:  peerName,
+			Direction: dir,
+			Files:     files,
+			SaveDir:   tm.SaveDir(),
+		})
+		active.clear()
+	})
+
 	// Wire transfer callbacks that require TransferManager.
 	app.OnSendFiles = func(peerID string, paths []string) {
 		conn := pm.GetPeerConn(peerID)
@@ -274,6 +375,16 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	}
 
 	app.OnAcceptTransfer = func(peerID string) {
+		// Set the data channel connection so AcceptTransfer can send
+		// the files-transfer-response via WebRTC.
+		conn := pm.GetPeerConn(peerID)
+		if conn == nil {
+			logger.Warn("no WebRTC connection to peer", "peer", peerID)
+			app.AddMessage(tui.RoleError, "No connection to peer")
+			return
+		}
+		tm.SetConnection(conn)
+
 		// Tell the transfer manager about the incoming transfer size so
 		// it can report meaningful progress.
 		_, _, files, _ := active.get()
@@ -290,6 +401,12 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	}
 
 	app.OnRejectTransfer = func(peerID string) {
+		// Set the data channel connection so RejectTransfer can send
+		// the files-transfer-response via WebRTC.
+		conn := pm.GetPeerConn(peerID)
+		if conn != nil {
+			tm.SetConnection(conn)
+		}
 		if err := tm.RejectTransfer(peerID, ""); err != nil {
 			logger.Warn("failed to reject transfer", "error", err)
 		}
@@ -309,13 +426,14 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	}
 
 	app.OnSendText = func(peerID string, text string) {
-		roomType, roomID, ok := pm.GetPeerRouting(peerID)
-		if !ok {
+		conn := pm.GetPeerConn(peerID)
+		if conn == nil {
 			logger.Warn("no WebRTC connection to peer for text", "peer", peerID)
 			app.AddMessage(tui.RoleError, "No connection to peer")
 			return
 		}
-		if err := client.SendText(peerID, roomType, roomID, text); err != nil {
+		tm.SetConnection(conn)
+		if err := tm.SendText(peerID, text); err != nil {
 			logger.Warn("failed to send text", "error", err)
 			app.AddMessage(tui.RoleError, "Failed to send text: %v", err)
 		} else {
@@ -326,7 +444,7 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	// Run the event loop with automatic reconnection on disconnect.
 	attempt := 0
 	for {
-		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, &peerNamesMu, peerNames, resolveName)
+		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, &peerNamesMu, peerNames, resolveName, flagName, flagRoom)
 		if !disconnected {
 			// Intentional close (user quit or client.Close() called).
 			return
@@ -390,6 +508,7 @@ func runEventLoop(
 	peerNamesMu *sync.RWMutex,
 	peerNames map[string]pairdrop.PeerName,
 	resolveName func(string) string,
+	flagName, flagRoom string,
 ) (disconnected bool) {
 	events := client.Events()
 
@@ -415,6 +534,23 @@ func runEventLoop(
 			// Now that we're connected, join the IP room for local peer discovery.
 			if err := client.JoinIPRoom(); err != nil {
 				app.AddMessage(tui.RoleError, "Failed to join IP room: %v", err)
+			}
+
+			// Apply --name flag: change display name on the server.
+			// Sent after JoinIPRoom so the server has initialized the client's
+			// room membership before processing the name change.
+			if flagName != "" {
+				if err := client.SendDisplayNameChanged(flagName); err != nil {
+					logger.Warn("failed to set display name from flag", "error", err)
+				}
+			}
+
+			// Apply --room flag: join a public room on startup.
+			if flagRoom != "" {
+				if err := client.JoinPublicRoom(flagRoom); err != nil {
+					logger.Warn("failed to join room from flag", "error", err)
+					app.AddMessage(tui.RoleError, "Failed to join room: %v", err)
+				}
 			}
 
 			// Send stored room secrets to rejoin paired device rooms.
@@ -554,92 +690,17 @@ func runEventLoop(
 			})
 
 		// --- Transfer events ---
-		case req := <-events.Request:
-			// Incoming transfer request from a remote peer.
-			files := make([]tui.FileInfo, len(req.Header))
-			for i, h := range req.Header {
-				files[i] = tui.FileInfo{
-					Name: h.Name,
-					MIME: h.MIME,
-					Size: h.Size,
-				}
-			}
-
-			// Resolve the requesting peer from the sender field that the
-			// PairDrop server attaches when relaying the message.
-			var peerID string
-			if req.Sender != nil {
-				peerID = req.Sender.ID
-			}
-			peerName := resolveName(peerID)
-
-			active.set(peerID, peerName, files, tui.DirRecv)
-
-			app.Send(tui.TransferRequestMsg{
-				PeerID:    peerID,
-				PeerName:  peerName,
-				Files:     files,
-				TotalSize: req.TotalSize,
-			})
-
-		case resp := <-events.FilesTransferResponse:
-			if resp.Accepted {
-				// Peer accepted our transfer -- start sending files.
-				activePeerID, _, _, _ := active.get()
-				if activePeerID != "" {
-					go func() {
-						if err := tm.SendNextFile(activePeerID); err != nil {
-							logger.Warn("failed to send file", "error", err)
-							app.Send(tui.TransferFailedMsg{
-								PeerID: activePeerID,
-								Error:  err.Error(),
-							})
-						}
-					}()
-				}
-			} else {
-				activePeerID, _, _, _ := active.get()
-				app.Send(tui.TransferFailedMsg{
-					PeerID: activePeerID,
-					Error:  "Transfer rejected: " + resp.Reason,
-				})
-				active.clear()
-			}
+		// Transfer control messages (request, files-transfer-response, text,
+		// message-transfer-complete, header, file-transfer-complete) now
+		// arrive via the WebRTC data channel and are handled by callbacks
+		// set on the TransferManager in bridgeEvents(). The server drops
+		// these messages over WebSocket when wsFallback=false.
 
 		case <-events.Progress:
 			// Progress from the remote peer via WebSocket is intentionally
 			// ignored. The single source of truth is the progressCB
 			// callback set on the TransferManager, which reports actual
 			// bytes sent/received over the data channel.
-
-		case <-events.FileTransferComplete:
-			// Per-file completion. Progress component will update on next
-			// progress message when the next file starts.
-			logger.Info("individual file transfer complete")
-
-		case <-events.MessageTransferComplete:
-			// All files in the transfer are done.
-			peerID, peerName, files, dir := active.get()
-			app.Send(tui.TransferCompleteMsg{
-				PeerID:    peerID,
-				PeerName:  peerName,
-				Direction: dir,
-				Files:     files,
-				SaveDir:   tm.SaveDir(),
-			})
-			tm.ClearRecvPeer(peerID)
-			active.clear()
-
-		// --- Text events ---
-		case txt := <-events.Text:
-			decoded, err := base64.StdEncoding.DecodeString(txt.Text)
-			if err != nil {
-				logger.Warn("failed to decode text message", "error", err)
-				continue
-			}
-			app.Send(tui.TextReceivedMsg{
-				Text: string(decoded),
-			})
 
 		case <-events.Close:
 			return !client.IsClosed()

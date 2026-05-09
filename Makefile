@@ -1,4 +1,4 @@
-.PHONY: all build test test-race test-coverage lint check fmt generate
+.PHONY: all build test test-race test-coverage test-e2e lint check fmt generate
 
 # Nix's gotools package sets GOTOOLDIR to a path built against a different Go
 # version than the toolchain auto-downloaded by `go.mod`'s go directive,
@@ -30,6 +30,10 @@ lint:
 	golangci-lint run ./...
 	govulncheck ./...
 	go mod tidy -diff
+
+test-e2e: build
+	@echo "Running E2E integration tests (requires vhs, ttyd, ffmpeg)..."
+	GOPAIRDROP_E2E=1 gotestsum --format testdox -- -timeout 600s -count 1 -p 1 ./test/e2e/...
 
 check: lint test-coverage
 
