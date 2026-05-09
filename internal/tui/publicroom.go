@@ -278,8 +278,8 @@ func (pr *PublicRoom) viewJoinMode() string {
 
 // renderDivider renders a horizontal line with centered "OR" text.
 func (pr *PublicRoom) renderDivider(width int) string {
-	label := " OR "
-	lineLen := width - len(label)
+	label := "\u00a0OR\u00a0"
+	lineLen := width - lipgloss.Width(label)
 	if lineLen < 2 {
 		return pr.center(label, width)
 	}
