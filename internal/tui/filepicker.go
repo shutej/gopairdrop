@@ -171,7 +171,7 @@ func (fp *FilePicker) Render(width, height int) string {
 
 // view renders the FilePicker content.
 func (fp *FilePicker) view() string {
-	const contentWidth = 54
+	innerWidth := fp.theme.boxContentWidth(DialogContentWidthXWide)
 
 	selectedStyle := lipgloss.NewStyle().Foreground(fp.theme.Success)
 
@@ -192,12 +192,12 @@ func (fp *FilePicker) view() string {
 		for i, p := range paths {
 			names[i] = filepath.Base(p)
 		}
-		selLine += " (" + truncate(strings.Join(names, ", "), contentWidth-len(selLine)-5) + ")"
+		selLine += " (" + truncate(strings.Join(names, ", "), innerWidth-len(selLine)-3) + ")"
 		sb.WriteString(selectedStyle.Render(selLine) + "\n")
 	}
 
 	// Current directory.
-	sb.WriteString(truncate(fp.picker.CurrentDirectory, contentWidth-2) + "\n\n")
+	sb.WriteString(truncate(fp.picker.CurrentDirectory, innerWidth) + "\n\n")
 
 	if fp.errMsg != "" {
 		sb.WriteString(fp.theme.ErrorStyle.Render("Error: "+fp.errMsg) + "\n")
@@ -207,5 +207,5 @@ func (fp *FilePicker) view() string {
 	fp.picker.SetHeight(fp.pickerHeight())
 	sb.WriteString(fp.picker.View())
 
-	return fp.theme.boxStyle(contentWidth).Render(sb.String())
+	return fp.theme.boxStyle(DialogContentWidthXWide).Render(sb.String())
 }

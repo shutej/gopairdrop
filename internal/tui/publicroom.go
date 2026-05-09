@@ -216,8 +216,7 @@ func (pr *PublicRoom) center(text string, width int) string {
 // viewInRoom renders when we're in a room (QR + code visible).
 func (pr *PublicRoom) viewInRoom() string {
 	var sb strings.Builder
-	// boxStyle uses Padding(0,1) which takes 2 chars from the width.
-	contentWidth := DialogContentWidthWide - 2
+	contentWidth := pr.theme.boxContentWidth(DialogContentWidthWide)
 
 	// QR code section (centered)
 	if pr.qrString != "" {
@@ -260,7 +259,7 @@ func (pr *PublicRoom) viewInRoom() string {
 // viewJoinMode renders when user is typing a room code (no QR).
 func (pr *PublicRoom) viewJoinMode() string {
 	var sb strings.Builder
-	contentWidth := DialogContentWidthWide - 2
+	contentWidth := pr.theme.boxContentWidth(DialogContentWidthWide)
 
 	// Input boxes in a single horizontal row
 	sb.WriteString(pr.center(pr.renderInputBoxes(), contentWidth))

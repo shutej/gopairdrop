@@ -108,9 +108,9 @@ func (t *TransferProgress) SetFailed(err string) {
 
 // Render renders the transfer progress view at the given width.
 func (t *TransferProgress) Render(width int) string {
-	barWidth := DialogContentWidth - 4 // account for box padding and borders
-	t.progress.SetWidth(barWidth)
-	t.overallProgress.SetWidth(barWidth)
+	contentWidth := t.theme.boxContentWidth(DialogContentWidth)
+	t.progress.SetWidth(contentWidth)
+	t.overallProgress.SetWidth(contentWidth)
 
 	var sb strings.Builder
 
@@ -128,9 +128,9 @@ func (t *TransferProgress) Render(width int) string {
 		displayName = "..."
 	}
 	if t.overallTotal > 1 {
-		sb.WriteString(fmt.Sprintf("%s (%d of %d)\n", truncate(displayName, DialogContentWidth-16), t.fileIdx+1, t.overallTotal))
+		sb.WriteString(fmt.Sprintf("%s (%d of %d)\n", truncate(displayName, contentWidth-12), t.fileIdx+1, t.overallTotal))
 	} else {
-		sb.WriteString(truncate(displayName, DialogContentWidth-4) + "\n")
+		sb.WriteString(truncate(displayName, contentWidth) + "\n")
 	}
 
 	// Per-file progress bar with percentage.

@@ -290,19 +290,17 @@ func (dp *DevicePairing) Render(width, height int) string {
 
 // view renders the DevicePairing component content.
 func (dp *DevicePairing) view() string {
-	const contentWidth = 48
-
 	var sb strings.Builder
 
 	sb.WriteString(lipgloss.NewStyle().Bold(true).Render("Pair Device") + "\n\n")
 
 	if dp.mode == PairModeInitiate {
-		sb.WriteString(dp.viewInitiate(contentWidth))
+		sb.WriteString(dp.viewInitiate(DialogContentWidthMedium))
 	} else {
 		sb.WriteString(dp.viewJoin())
 	}
 
-	return dp.theme.boxStyle(contentWidth).Render(sb.String())
+	return dp.theme.boxStyle(DialogContentWidthMedium).Render(sb.String())
 }
 
 func (dp *DevicePairing) viewInitiate(contentWidth int) string {

@@ -6,13 +6,22 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// DialogContentWidth is the standard content width for dialog boxes
-// (transfer request, transfer complete, transfer progress, text receive).
-const DialogContentWidth = 44
+// Dialog box widths passed to boxStyle. In lipgloss v2 Width includes
+// borders and padding, so use Theme.boxContentWidth to get the usable
+// inner content area.
+const (
+	// DialogContentWidth is the standard width (transfer request/complete/progress, text receive).
+	DialogContentWidth = 44
 
-// DialogContentWidthWide is the wider content width used by dialogs that
-// need more horizontal space (public room, text send).
-const DialogContentWidthWide = 50
+	// DialogContentWidthMedium is used by mid-size dialogs (paired devices, device pairing).
+	DialogContentWidthMedium = 48
+
+	// DialogContentWidthWide is used by dialogs needing more space (public room, text send).
+	DialogContentWidthWide = 50
+
+	// DialogContentWidthXWide is the widest dialog size (file picker).
+	DialogContentWidthXWide = 54
+)
 
 // Theme centralizes all color and style definitions for the PairDrop TUI.
 // Components read colors from this struct rather than defining literals inline.
@@ -83,13 +92,21 @@ func DefaultTheme() Theme {
 }
 
 // boxStyle returns a lipgloss.Style for a bordered box with the given width,
-// using the theme's border color.
+// using the theme's border color. Width includes padding and borders in
+// lipgloss v2, so use boxContentWidth to get the usable inner width.
 func (t Theme) boxStyle(width int) lipgloss.Style {
 	return lipgloss.NewStyle().
 		BorderStyle(lipgloss.RoundedBorder()).
 		BorderForeground(t.Border).
 		Width(width).
 		Padding(0, 1)
+}
+
+// boxContentWidth returns the usable inner content width for a box of the
+// given total width. In lipgloss v2, Width includes padding and borders,
+// so the content area is width minus the horizontal frame size.
+func (t Theme) boxContentWidth(width int) int {
+	return width - t.boxStyle(width).GetHorizontalFrameSize()
 }
 
 // roleColor returns the theme color for a message role.
