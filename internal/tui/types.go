@@ -273,6 +273,12 @@ type PairedDevicesLoadedMsg struct {
 	Devices []PairedDevice
 }
 
+// HasPairedDevicesMsg tells the TUI whether the user has paired devices,
+// so the status line can show "by paired devices" in the discovery text.
+type HasPairedDevicesMsg struct {
+	Has bool
+}
+
 // --- Toast types ---
 
 // ToastRole determines the visual style of a toast notification.

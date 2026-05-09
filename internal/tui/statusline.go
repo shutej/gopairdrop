@@ -29,14 +29,15 @@ const (
 // It follows the crush pattern: no tea.Model, no Update(), no callbacks.
 // The main app.Update() calls imperative methods directly.
 type StatusLine struct {
-	displayName    string
-	deviceName     string
-	connection     ConnectionStatus
-	discovery      DiscoveryState
-	publicRoomCode string
-	editMode       bool
-	editInput      textinput.Model
-	theme          Theme
+	displayName      string
+	deviceName       string
+	connection       ConnectionStatus
+	discovery        DiscoveryState
+	publicRoomCode   string
+	hasPairedDevices bool
+	editMode         bool
+	editInput        textinput.Model
+	theme            Theme
 }
 
 // NewStatusLine creates a new StatusLine with the given theme.
@@ -107,6 +108,11 @@ func (s *StatusLine) Connection() ConnectionStatus {
 // PublicRoomCode returns the current public room code.
 func (s *StatusLine) PublicRoomCode() string {
 	return s.publicRoomCode
+}
+
+// SetHasPairedDevices updates whether the user has paired devices.
+func (s *StatusLine) SetHasPairedDevices(has bool) {
+	s.hasPairedDevices = has
 }
 
 // EditMode returns whether the status line is in edit mode.
@@ -211,13 +217,18 @@ func (s *StatusLine) Render(width int) string {
 				Foreground(s.theme.NetworkBlue).
 				Render("on this network")
 
+			line2 = "You can be discovered " + networkBadge
 			if s.publicRoomCode != "" {
 				roomBadge := lipgloss.NewStyle().
 					Foreground(s.theme.RoomYellow).
 					Render("in room " + strings.ToUpper(s.publicRoomCode))
-				line2 = "You can be discovered " + networkBadge + " " + roomBadge
-			} else {
-				line2 = "You can be discovered " + networkBadge
+				line2 += " " + roomBadge
+			}
+			if s.hasPairedDevices {
+				pairedBadge := lipgloss.NewStyle().
+					Foreground(s.theme.Primary).
+					Render("by paired devices")
+				line2 += " " + pairedBadge
 			}
 		case StatusConnecting:
 			line2 = "○ Connecting..."

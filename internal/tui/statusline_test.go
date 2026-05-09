@@ -208,6 +208,59 @@ func TestStatusLine_Render_InPublicRoom(t *testing.T) {
 	}
 }
 
+func TestStatusLine_Render_WithPairedDevices(t *testing.T) {
+	s := newTestStatusLine()
+	s.SetDisplayName("TestUser")
+	s.SetConnectionState(StatusConnected)
+	s.SetHasPairedDevices(true)
+
+	result := s.Render(80)
+	lines := strings.SplitN(result, "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %q", len(lines), result)
+	}
+	if !strings.Contains(lines[1], "by paired devices") {
+		t.Errorf("expected 'by paired devices' on line 2, got %q", lines[1])
+	}
+	if !strings.Contains(lines[1], "on this network") {
+		t.Errorf("expected 'on this network' on line 2, got %q", lines[1])
+	}
+}
+
+func TestStatusLine_Render_WithPairedDevicesAndRoom(t *testing.T) {
+	s := newTestStatusLine()
+	s.SetDisplayName("TestUser")
+	s.SetConnectionState(StatusConnected)
+	s.SetRoomID("abc12")
+	s.SetHasPairedDevices(true)
+
+	result := s.Render(80)
+	lines := strings.SplitN(result, "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %q", len(lines), result)
+	}
+	if !strings.Contains(lines[1], "on this network") {
+		t.Errorf("expected 'on this network' on line 2, got %q", lines[1])
+	}
+	if !strings.Contains(lines[1], "in room ABC12") {
+		t.Errorf("expected 'in room ABC12' on line 2, got %q", lines[1])
+	}
+	if !strings.Contains(lines[1], "by paired devices") {
+		t.Errorf("expected 'by paired devices' on line 2, got %q", lines[1])
+	}
+}
+
+func TestStatusLine_Render_NoPairedDevices(t *testing.T) {
+	s := newTestStatusLine()
+	s.SetDisplayName("TestUser")
+	s.SetConnectionState(StatusConnected)
+
+	result := s.Render(80)
+	if strings.Contains(result, "by paired devices") {
+		t.Errorf("expected no 'by paired devices' when hasPairedDevices is false, got %q", result)
+	}
+}
+
 func TestStatusLine_Render_EditMode(t *testing.T) {
 	s := newTestStatusLine()
 	s.SetEditMode(true)

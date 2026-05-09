@@ -117,6 +117,9 @@ func wireAppCallbacks(app *tui.App, client *pairdrop.Client, store pairdrop.Pair
 			if err := store.Remove(roomSecret); err != nil {
 				logger.Warn("failed to remove paired device", "error", err)
 			}
+			if secrets, err := store.Secrets(); err == nil {
+				app.Send(tui.HasPairedDevicesMsg{Has: len(secrets) > 0})
+			}
 		}
 		if err := client.SendRoomSecretsDeleted([]string{roomSecret}); err != nil {
 			logger.Warn("failed to send room-secrets-deleted", "error", err)
@@ -591,8 +594,11 @@ func runEventLoop(
 				secrets, err := store.Secrets()
 				if err != nil {
 					logger.Warn("failed to load room secrets", "error", err)
-				} else if err := client.SendRoomSecrets(secrets); err != nil {
-					logger.Warn("failed to send room secrets", "error", err)
+				} else {
+					if err := client.SendRoomSecrets(secrets); err != nil {
+						logger.Warn("failed to send room secrets", "error", err)
+					}
+					app.Send(tui.HasPairedDevicesMsg{Has: len(secrets) > 0})
 				}
 			}
 
@@ -702,6 +708,7 @@ func runEventLoop(
 				if err := store.Add(device); err != nil {
 					logger.Warn("failed to persist paired device", "error", err)
 				}
+				app.Send(tui.HasPairedDevicesMsg{Has: true})
 			}
 
 		case <-events.PairDeviceCanceled:
@@ -718,6 +725,9 @@ func runEventLoop(
 			if store != nil {
 				if err := store.Remove(srd.RoomSecret); err != nil {
 					logger.Warn("failed to remove deleted secret room", "error", err)
+				}
+				if secrets, err := store.Secrets(); err == nil {
+					app.Send(tui.HasPairedDevicesMsg{Has: len(secrets) > 0})
 				}
 			}
 			app.Send(tui.SecretRoomDeletedMsg{RoomSecret: srd.RoomSecret})

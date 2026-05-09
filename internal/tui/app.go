@@ -277,6 +277,10 @@ main_switch:
 		}
 		return a, nil
 
+	case HasPairedDevicesMsg:
+		a.statusLine.SetHasPairedDevices(msg.Has)
+		return a, nil
+
 	// --- Outgoing actions (from TUI components to protocol layer) ---
 	case SendFilesMsg:
 		if a.OnSendFiles != nil {
