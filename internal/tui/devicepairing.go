@@ -154,13 +154,10 @@ func (dp *DevicePairing) generateQR() {
 
 	var buf bytes.Buffer
 	qrterminal.GenerateWithConfig(pairingURL, qrterminal.Config{
-		Writer: &buf,
-		// QR modules and background are rendered with high contrast for
-		// camera legibility. These are raw ANSI escape strings, not lipgloss
-		// colors, so they are configured via Theme.QRBlackChar/QRWhiteChar.
-		BlackChar: dp.theme.QRBlackChar,
-		WhiteChar: dp.theme.QRWhiteChar,
-		QuietZone: 1,
+		Writer:     &buf,
+		Level:      qrterminal.L,
+		HalfBlocks: true,
+		QuietZone:  1,
 	})
 	dp.qrString = buf.String()
 }

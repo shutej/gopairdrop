@@ -50,20 +50,6 @@ func TestDefaultTheme_SemanticColorsAreDistinct(t *testing.T) {
 	}
 }
 
-func TestDefaultTheme_QRCharsAreSet(t *testing.T) {
-	theme := DefaultTheme()
-
-	if theme.QRBlackChar == "" {
-		t.Error("QRBlackChar should not be empty")
-	}
-	if theme.QRWhiteChar == "" {
-		t.Error("QRWhiteChar should not be empty")
-	}
-	if theme.QRBlackChar == theme.QRWhiteChar {
-		t.Error("QRBlackChar and QRWhiteChar should be visually distinct")
-	}
-}
-
 func TestDefaultTheme_PreBuiltStylesRender(t *testing.T) {
 	theme := DefaultTheme()
 

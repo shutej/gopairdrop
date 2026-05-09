@@ -46,12 +46,6 @@ type Theme struct {
 	// Border color.
 	Border color.Color // Box/input borders
 
-	// QR code rendering characters consumed by qrterminal. Built via lipgloss
-	// so they adapt to terminal capabilities. Kept in the theme so the choice
-	// of foreground/background is overridable.
-	QRBlackChar string // Renders QR "module" (dark square)
-	QRWhiteChar string // Renders QR "background" (light square)
-
 	// Pre-built reusable styles derived from the colors above.
 	TitleStyle lipgloss.Style
 	ErrorStyle lipgloss.Style
@@ -77,11 +71,6 @@ func DefaultTheme() Theme {
 	t.Dim = lipgloss.Color("8")   // Gray
 
 	t.Border = lipgloss.Color("236") // Dark gray
-
-	// QR code characters: inverted so QR modules (black) render as white
-	// background for high contrast against typical dark terminal backgrounds.
-	t.QRBlackChar = lipgloss.NewStyle().Background(lipgloss.Color("15")).Render("  ") // white bg
-	t.QRWhiteChar = lipgloss.NewStyle().Background(lipgloss.Color("0")).Render("  ")  // black bg
 
 	// Pre-built styles.
 	t.TitleStyle = lipgloss.NewStyle().Bold(true)
