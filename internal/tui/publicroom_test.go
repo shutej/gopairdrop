@@ -110,8 +110,8 @@ func TestPublicRoomHandleMsgEnterLeave(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 
-	// Navigate right to Leave button using 'j' (maps to right in inRoom), then Enter.
-	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
+	// Navigate right to Leave button using tab, then Enter.
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionLeaveRoom); !ok {
 		t.Errorf("expected ActionLeaveRoom, got %T", action)
@@ -326,6 +326,34 @@ func TestPublicRoomNoAutoCreateWhenInRoom(t *testing.T) {
 	}
 	if createCalled {
 		t.Error("OnCreateRoom should NOT have been called when already in a room")
+	}
+}
+
+func TestPublicRoomInRoomTypingRoomCode(t *testing.T) {
+	// Regression: when already in a room the input boxes are rendered below
+	// the OR divider, but typing characters was being blocked by the
+	// "if !pr.inRoom" guard. Users must be able to type a room code to join
+	// a different room while already in one.
+	pr := NewPublicRoom(DefaultTheme())
+	pr.RoomURL = func(code string) string { return "https://example.com/?room_id=" + code }
+	pr.SetRoomCode("ABC12")
+
+	if !pr.inRoom {
+		t.Fatal("precondition: should be inRoom")
+	}
+
+	for _, ch := range []rune{'X', 'Y', 'Z', '9', '9'} {
+		pr.HandleMsg(tea.KeyPressMsg{Text: string(ch)})
+	}
+
+	if pr.getCode() != "XYZ99" {
+		t.Errorf("expected code XYZ99 while inRoom, got %q", pr.getCode())
+	}
+
+	// Backspace should also work while inRoom.
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if pr.getCode() != "XYZ9" {
+		t.Errorf("expected code XYZ9 after backspace while inRoom, got %q", pr.getCode())
 	}
 }
 

@@ -365,22 +365,20 @@ func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 			return ActionClose{}, nil
 		}
 
-		// In join mode: route typed characters to the code input.
-		if !pr.inRoom {
-			key := msg.Key()
-			if key.Text != "" {
-				if len(pr.codeInput.Value()) < 5 {
-					pr.codeInput.SetValue(pr.codeInput.Value() + key.Text)
-				}
-				return nil, nil
+		// Route typed characters to the code input (visible in both views).
+		key := msg.Key()
+		if key.Text != "" {
+			if len(pr.codeInput.Value()) < 5 {
+				pr.codeInput.SetValue(pr.codeInput.Value() + key.Text)
 			}
-			if msg.String() == "backspace" {
-				val := pr.codeInput.Value()
-				if len(val) > 0 {
-					pr.codeInput.SetValue(val[:len(val)-1])
-				}
-				return nil, nil
+			return nil, nil
+		}
+		if msg.String() == "backspace" {
+			val := pr.codeInput.Value()
+			if len(val) > 0 {
+				pr.codeInput.SetValue(val[:len(val)-1])
 			}
+			return nil, nil
 		}
 
 		numButtons := len(pr.buttons())
@@ -393,19 +391,6 @@ func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 			pr.buttonIdx = (pr.buttonIdx - 1 + numButtons) % numButtons
 			pr.action = pr.buttonActions()[pr.buttonIdx]
 			return nil, nil
-		case "j":
-			// In the old layout j navigated down; map to right.
-			if pr.inRoom {
-				pr.buttonIdx = (pr.buttonIdx + 1) % numButtons
-				pr.action = pr.buttonActions()[pr.buttonIdx]
-				return nil, nil
-			}
-		case "k":
-			if pr.inRoom {
-				pr.buttonIdx = (pr.buttonIdx - 1 + numButtons) % numButtons
-				pr.action = pr.buttonActions()[pr.buttonIdx]
-				return nil, nil
-			}
 		case "enter":
 			return pr.resolveAction(), nil
 		}
