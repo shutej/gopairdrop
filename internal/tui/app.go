@@ -602,15 +602,6 @@ func (a *App) handleMouse(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 
 // handleMousePeerList handles mouse clicks in the peer list state.
 func (a *App) handleMousePeerList(msg tea.MouseClickMsg) (*App, tea.Cmd) {
-	// Check if click is on [JOIN...] area in status line (row 0).
-	if msg.Y == 0 {
-		statusLine := a.viewStatusLine()
-		joinIdx := strings.Index(statusLine, "[JOIN...]")
-		if joinIdx >= 0 && msg.X >= joinIdx && msg.X < joinIdx+9 {
-			return a, a.showRoomPopover()
-		}
-	}
-
 	// Peer list is rendered inside viewPeerList which has:
 	// Row 0: status line
 	// Row 1: box top border (╭─...─╮)

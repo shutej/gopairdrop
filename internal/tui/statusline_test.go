@@ -102,9 +102,6 @@ func TestStatusLine_Render_Connected(t *testing.T) {
 	if !strings.Contains(result, "● Visible") {
 		t.Errorf("expected '● Visible' in render, got %q", result)
 	}
-	if !strings.Contains(result, "[JOIN...]") {
-		t.Errorf("expected '[JOIN...]' in render, got %q", result)
-	}
 }
 
 func TestStatusLine_Render_Disconnected(t *testing.T) {
@@ -196,9 +193,9 @@ func TestStatusLine_Render_InPublicRoom(t *testing.T) {
 	if !strings.Contains(result, "Visible in room ABC12") {
 		t.Errorf("expected 'Visible in room ABC12' in render, got %q", result)
 	}
-	// Should NOT contain [JOIN...] when in a room.
+	// Should NOT contain [JOIN...] badge (removed).
 	if strings.Contains(result, "[JOIN...]") {
-		t.Error("expected no [JOIN...] when in a room")
+		t.Error("expected no [JOIN...] badge")
 	}
 }
 
@@ -234,26 +231,28 @@ func TestStatusLine_Render_ExactWidth(t *testing.T) {
 	}
 }
 
-func TestStatusLine_Render_RightAligned(t *testing.T) {
+func TestStatusLine_Render_ConnectedNoRightText(t *testing.T) {
 	s := NewStatusLine()
 	s.SetDisplayName("Alice")
 	s.SetConnectionState(StatusConnected)
 
 	result := s.Render(80)
-	// [JOIN...] should appear at the right edge
-	if !strings.HasSuffix(result, "[JOIN...]") {
-		t.Errorf("expected [JOIN...] at right edge, got %q", result)
+	// No right-side badge when connected without a room.
+	if strings.Contains(result, "[JOIN...]") {
+		t.Error("expected no [JOIN...] badge")
+	}
+	if !strings.Contains(result, "● Visible") {
+		t.Errorf("expected '● Visible' in render, got %q", result)
 	}
 }
 
 func TestStatusLine_Render_NarrowWidth_TruncatesName(t *testing.T) {
 	s := NewStatusLine()
 	s.SetDisplayName("AVeryLongDisplayName")
+	s.SetDeviceName("PC")
 	s.SetConnectionState(StatusConnected)
+	s.SetRoomID("abc12")
 
-	// Width 40: "  ● Visible  [JOIN...]" = 22 fixed chars,
-	// leaving 18 for the name (which fits without truncation at 19 chars).
-	// At width 35 the name must be truncated.
 	result := s.Render(35)
 	if utf8.RuneCountInString(result) > 35 {
 		t.Errorf("expected output <= 35 chars, got %d: %q", utf8.RuneCountInString(result), result)
@@ -557,7 +556,7 @@ func TestStatusLine_Render_TruncatesMultiByteNames(t *testing.T) {
 	}{
 		{
 			"CJK name exceeding 25 runes",
-			"这是一个非常非常非常长的中文显示名称超过了限制",
+			"这是一个非常非常非常长的中文显示名称超过了二十五个字符的限制要截断",
 			"...",
 		},
 		{

@@ -190,8 +190,6 @@ func (s *StatusLine) Render(width int) string {
 	var rightText string
 	if s.publicRoomCode != "" {
 		rightText = "Visible in room " + strings.ToUpper(s.publicRoomCode)
-	} else if s.connection == StatusConnected {
-		rightText = "[JOIN...]"
 	}
 
 	if s.editMode {

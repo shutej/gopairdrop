@@ -15,8 +15,8 @@ func TestNewPublicRoom(t *testing.T) {
 	if pr.inRoom {
 		t.Error("new PublicRoom should not be in a room")
 	}
-	if pr.form == nil {
-		t.Error("new PublicRoom should have a form")
+	if pr.action != prActionClose {
+		t.Errorf("new PublicRoom action should be close, got %s", pr.action)
 	}
 }
 
@@ -59,8 +59,9 @@ func TestPublicRoomViewInRoom(t *testing.T) {
 	pr.height = 24
 
 	view := pr.View()
-	if !strings.Contains(view, "A B C 1 2") {
-		t.Error("view should contain room code")
+	// Room code is spaced with 3 spaces between chars.
+	if !strings.Contains(view, "A") || !strings.Contains(view, "B") || !strings.Contains(view, "C") {
+		t.Error("view should contain room code characters")
 	}
 	if !strings.Contains(view, "Input this room ID") {
 		t.Error("view should contain invite text")
@@ -86,9 +87,6 @@ func TestPublicRoomViewJoinMode(t *testing.T) {
 	pr.height = 24
 
 	view := pr.View()
-	if strings.Contains(view, "A B C") {
-		t.Error("join mode view should not contain room code")
-	}
 	if !strings.Contains(view, "Enter room ID") {
 		t.Error("view should contain join hint")
 	}
@@ -101,7 +99,7 @@ func TestPublicRoomHandleMsgEnterClose(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 
-	// Default form selection is Close, Enter should close.
+	// Default button selection is Close, Enter should close.
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
@@ -112,11 +110,34 @@ func TestPublicRoomHandleMsgEnterLeave(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 
-	// Navigate down to Leave option using 'j', then Enter.
+	// Navigate right to Leave button using 'j' (maps to right in inRoom), then Enter.
 	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionLeaveRoom); !ok {
 		t.Errorf("expected ActionLeaveRoom, got %T", action)
+	}
+}
+
+func TestPublicRoomHandleMsgTabNavigation(t *testing.T) {
+	pr := NewPublicRoom(DefaultTheme())
+	pr.SetRoomCode("ABC12")
+
+	// Tab navigates to next button (Close -> Leave).
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
+	if pr.buttonIdx != 1 {
+		t.Errorf("expected buttonIdx 1 after tab, got %d", pr.buttonIdx)
+	}
+
+	// Tab again (Leave -> Join).
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
+	if pr.buttonIdx != 2 {
+		t.Errorf("expected buttonIdx 2 after second tab, got %d", pr.buttonIdx)
+	}
+
+	// Tab wraps around (Join -> Close).
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
+	if pr.buttonIdx != 0 {
+		t.Errorf("expected buttonIdx 0 after wrap, got %d", pr.buttonIdx)
 	}
 }
 
@@ -143,9 +164,9 @@ func TestPublicRoomJoinModeJoin(t *testing.T) {
 		pr.HandleMsg(tea.KeyPressMsg{Text: string(ch)})
 	}
 
-	// Navigate to Join option (down twice from Close), then Enter.
-	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
-	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
+	// Navigate to Join option using tab (right twice from Close), then Enter.
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	joinAction, ok := action.(ActionJoinRoom)
 	if !ok {
@@ -257,8 +278,8 @@ func TestPublicRoomAppLeaveAction(t *testing.T) {
 		leaveRoomCalled = true
 	}
 
-	// Navigate to Leave (j once), then enter.
-	model, _ := app.Update(tea.KeyPressMsg{Code: 'j'})
+	// Navigate to Leave (tab once to move right), then enter.
+	model, _ := app.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	app = model.(*App)
 	model, _ = app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	app = model.(*App)

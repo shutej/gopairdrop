@@ -2,12 +2,10 @@ package tui
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	qrterminal "github.com/mdp/qrterminal/v3"
 )
@@ -53,17 +51,18 @@ type RoomIDInvalidMsg struct {
 // PairDrop public room dialog, mirroring the web UI layout:
 //   - QR code with room URL at the top
 //   - Room code displayed as spaced characters
-//   - "OR" divider
-//   - 5-character input boxes (visual rendering from single textinput)
-//   - Action select (Close / Create|Leave / Join)
+//   - "OR" divider (horizontal line with centered text)
+//   - 5-character input boxes in a single horizontal row
+//   - Horizontal action buttons (Close / Create|Leave / Join)
 type PublicRoom struct {
 	theme    Theme
 	roomCode string
 	qrString string
 
 	codeInput textinput.Model
-	form      *huh.Form
 	action    string
+	// buttonIdx tracks which button is focused (0=Close, 1=Create/Leave, 2=Join).
+	buttonIdx int
 
 	width  int
 	height int
@@ -84,10 +83,11 @@ func NewPublicRoom(theme Theme) *PublicRoom {
 	pr := &PublicRoom{
 		theme:  theme,
 		inRoom: false,
+		action: prActionClose,
 	}
 
 	pr.initInput()
-	pr.buildJoinForm()
+	pr.resetButtons()
 	return pr
 }
 
@@ -110,40 +110,26 @@ func (pr *PublicRoom) initInput() {
 	pr.codeInput = m
 }
 
-func (pr *PublicRoom) buildJoinForm() {
-	pr.action = prActionClose
-	pr.form = huh.NewForm(
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Options(
-					huh.NewOption("Close", prActionClose),
-					huh.NewOption("Create", prActionCreate),
-					huh.NewOption("Join", prActionJoin),
-				).
-				Value(&pr.action),
-		),
-	).WithShowHelp(false)
-	pr.form.SubmitCmd = nil
-	pr.form.CancelCmd = nil
-	pr.form.Init()
+// buttons returns the ordered button labels for the current mode.
+func (pr *PublicRoom) buttons() []string {
+	if pr.inRoom {
+		return []string{"Close", "Leave", "Join"}
+	}
+	return []string{"Close", "Create", "Join"}
 }
 
-func (pr *PublicRoom) buildInRoomForm() {
+// buttonActions returns the action strings matching buttons().
+func (pr *PublicRoom) buttonActions() []string {
+	if pr.inRoom {
+		return []string{prActionClose, prActionLeave, prActionJoin}
+	}
+	return []string{prActionClose, prActionCreate, prActionJoin}
+}
+
+// resetButtons resets button focus to the first button.
+func (pr *PublicRoom) resetButtons() {
+	pr.buttonIdx = 0
 	pr.action = prActionClose
-	pr.form = huh.NewForm(
-		huh.NewGroup(
-			huh.NewSelect[string]().
-				Options(
-					huh.NewOption("Close", prActionClose),
-					huh.NewOption("Leave", prActionLeave),
-					huh.NewOption("Join", prActionJoin),
-				).
-				Value(&pr.action),
-		),
-	).WithShowHelp(false)
-	pr.form.SubmitCmd = nil
-	pr.form.CancelCmd = nil
-	pr.form.Init()
 }
 
 // Init implements tea.Model.
@@ -162,7 +148,7 @@ func (pr *PublicRoom) SetRoomCode(code string) tea.Cmd {
 	pr.inRoom = true
 	pr.codeInput.SetValue("")
 	pr.codeInput.Blur()
-	pr.buildInRoomForm()
+	pr.resetButtons()
 	pr.generateQR()
 	return nil
 }
@@ -173,7 +159,7 @@ func (pr *PublicRoom) SetJoinMode() tea.Cmd {
 	pr.roomCode = ""
 	pr.qrString = ""
 	pr.codeInput.SetValue("")
-	pr.buildJoinForm()
+	pr.resetButtons()
 	return pr.codeInput.Focus()
 }
 
@@ -216,68 +202,54 @@ func (pr *PublicRoom) View() string {
 	return sb.String()
 }
 
+// center renders text centered within the content width.
+func (pr *PublicRoom) center(text string, width int) string {
+	return lipgloss.NewStyle().
+		Width(width).
+		Align(lipgloss.Center).
+		MaxWidth(width).
+		Render(text)
+}
+
 // viewInRoom renders when we're in a room (QR + code visible).
 func (pr *PublicRoom) viewInRoom() string {
 	var sb strings.Builder
-
 	contentWidth := DialogContentWidthWide
-	margin := 0
-	if pr.width > contentWidth+4 {
-		margin = (pr.width - contentWidth) / 2
-	}
-	padding := strings.Repeat(" ", margin)
 
-	// QR code section
+	// QR code section (centered)
 	if pr.qrString != "" {
-		sb.WriteString(padding)
-		sb.WriteString(pr.qrString)
-		sb.WriteString("\n\n")
+		qrLines := strings.Split(strings.TrimRight(pr.qrString, "\n"), "\n")
+		for _, line := range qrLines {
+			sb.WriteString(pr.center(line, contentWidth))
+			sb.WriteString("\n")
+		}
+		sb.WriteString("\n")
 	}
 
-	// Room code as spaced characters
-	codeLine := strings.Join(strings.Split(pr.roomCode, ""), " ")
-	sb.WriteString(padding)
-	sb.WriteString(lipgloss.NewStyle().
-		Width(contentWidth).
-		Align(lipgloss.Center).
-		MaxWidth(contentWidth).
-		Render(codeLine))
+	// Room code as large spaced characters
+	codeLine := strings.Join(strings.Split(pr.roomCode, ""), "   ")
+	sb.WriteString(pr.center(codeLine, contentWidth))
 	sb.WriteString("\n\n")
 
 	// Instruction text
-	inviteText := "Input this room ID on another device\nor scan the QR-code."
-	sb.WriteString(padding)
-	sb.WriteString(lipgloss.NewStyle().
-		Width(contentWidth).
-		Align(lipgloss.Center).
-		MaxWidth(contentWidth).
-		Inline(true).
-		Render(inviteText))
+	inviteText := "Input this room ID on another device or scan the QR-code."
+	sb.WriteString(pr.center(inviteText, contentWidth))
 	sb.WriteString("\n\n")
 
-	// "OR" divider
-	sb.WriteString(padding)
+	// "OR" horizontal divider
 	sb.WriteString(pr.renderDivider(contentWidth))
 	sb.WriteString("\n\n")
 
-	// Join mode section (always visible below OR)
-	sb.WriteString(padding)
-	sb.WriteString(pr.renderInputBoxes())
+	// Input boxes in a single horizontal row
+	sb.WriteString(pr.center(pr.renderInputBoxes(), contentWidth))
 	sb.WriteString("\n\n")
 
-	joinHint := "Enter room ID from another device to\njoin room."
-	sb.WriteString(padding)
-	sb.WriteString(lipgloss.NewStyle().
-		Width(contentWidth).
-		Align(lipgloss.Center).
-		MaxWidth(contentWidth).
-		Inline(true).
-		Render(joinHint))
+	joinHint := "Enter room ID from another device to join room."
+	sb.WriteString(pr.center(joinHint, contentWidth))
 	sb.WriteString("\n\n")
 
-	// Action select
-	sb.WriteString(padding)
-	sb.WriteString(pr.form.View())
+	// Horizontal action buttons
+	sb.WriteString(pr.center(pr.renderButtons(), contentWidth))
 
 	return sb.String()
 }
@@ -285,60 +257,41 @@ func (pr *PublicRoom) viewInRoom() string {
 // viewJoinMode renders when user is typing a room code (no QR).
 func (pr *PublicRoom) viewJoinMode() string {
 	var sb strings.Builder
-
 	contentWidth := DialogContentWidthWide
-	margin := 0
-	if pr.width > contentWidth+4 {
-		margin = (pr.width - contentWidth) / 2
-	}
-	padding := strings.Repeat(" ", margin)
 
-	// No QR in join mode - start with divider
-	sb.WriteString(padding)
-	sb.WriteString(pr.renderDivider(contentWidth))
+	// Input boxes in a single horizontal row
+	sb.WriteString(pr.center(pr.renderInputBoxes(), contentWidth))
 	sb.WriteString("\n\n")
 
-	// Input boxes
-	sb.WriteString(padding)
-	sb.WriteString(pr.renderInputBoxes())
+	hint := "Enter room ID from another device to join room."
+	sb.WriteString(pr.center(hint, contentWidth))
 	sb.WriteString("\n\n")
 
-	hint := "Enter room ID from another device to\njoin room."
-	sb.WriteString(padding)
-	sb.WriteString(lipgloss.NewStyle().
-		Width(contentWidth).
-		Align(lipgloss.Center).
-		MaxWidth(contentWidth).
-		Inline(true).
-		Render(hint))
-	sb.WriteString("\n\n")
-
-	// Action select
-	sb.WriteString(padding)
-	sb.WriteString(pr.form.View())
+	// Horizontal action buttons
+	sb.WriteString(pr.center(pr.renderButtons(), contentWidth))
 
 	return sb.String()
 }
 
-// renderDivider renders the "OR" divider using the theme's dim color.
+// renderDivider renders a horizontal line with centered "OR" text.
 func (pr *PublicRoom) renderDivider(width int) string {
-	divStyle := lipgloss.NewStyle().Foreground(pr.theme.Dim)
-	style := lipgloss.NewStyle().
-		Width(width).
-		Align(lipgloss.Center).
-		MaxWidth(width)
+	label := " OR "
+	lineLen := width - len(label)
+	if lineLen < 2 {
+		return pr.center(label, width)
+	}
+	left := lineLen / 2
+	right := lineLen - left
 
-	return style.Render(divStyle.Render(fmt.Sprintf("───────────────┐\n               └── OR ──┐\n                        │")))
+	dimStyle := lipgloss.NewStyle().Foreground(pr.theme.Dim)
+	return dimStyle.Render(strings.Repeat("─", left) + label + strings.Repeat("─", right))
 }
 
-// renderInputBoxes renders the 5 character input boxes from the single textinput value.
+// renderInputBoxes renders the 5 character input boxes in a single horizontal row.
 func (pr *PublicRoom) renderInputBoxes() string {
 	val := pr.codeInput.Value()
-	var sb strings.Builder
+	var boxes []string
 	for i := 0; i < 5; i++ {
-		if i > 0 {
-			sb.WriteString(" ")
-		}
 		ch := " "
 		if i < len(val) {
 			ch = string(val[i])
@@ -349,9 +302,40 @@ func (pr *PublicRoom) renderInputBoxes() string {
 			BorderStyle(lipgloss.RoundedBorder()).
 			BorderForeground(pr.theme.Border).
 			Render(ch)
-		sb.WriteString(box)
+		boxes = append(boxes, box)
 	}
-	return sb.String()
+	return lipgloss.JoinHorizontal(lipgloss.Top, boxes...)
+}
+
+// renderButtons renders the action buttons in a horizontal row.
+func (pr *PublicRoom) renderButtons() string {
+	labels := pr.buttons()
+	btnWidth := 14
+
+	normalStyle := lipgloss.NewStyle().
+		Width(btnWidth).
+		Align(lipgloss.Center).
+		BorderStyle(lipgloss.RoundedBorder()).
+		BorderForeground(pr.theme.Border).
+		Foreground(pr.theme.Dim)
+
+	focusedStyle := lipgloss.NewStyle().
+		Width(btnWidth).
+		Align(lipgloss.Center).
+		BorderStyle(lipgloss.RoundedBorder()).
+		BorderForeground(pr.theme.Primary).
+		Foreground(pr.theme.Text).
+		Bold(true)
+
+	var rendered []string
+	for i, label := range labels {
+		if i == pr.buttonIdx {
+			rendered = append(rendered, focusedStyle.Render(label))
+		} else {
+			rendered = append(rendered, normalStyle.Render(label))
+		}
+	}
+	return lipgloss.JoinHorizontal(lipgloss.Top, rendered...)
 }
 
 // PublicRoomDialogID is the unique identifier for PublicRoom dialogs in the
@@ -365,8 +349,8 @@ func (pr *PublicRoom) ID() string {
 
 // HandleMsg implements Dialog. It processes a tea.Msg and returns an Action
 // plus an optional tea.Cmd (e.g. cursor blink from Focus).
-// Esc returns ActionClose. Form submissions return ActionClose,
-// ActionLeaveRoom, ActionCreateRoom, or ActionJoinRoom.
+// Esc returns ActionClose. Enter activates the focused button.
+// Left/right/h/l navigate between buttons; j/k also navigate buttons.
 func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -395,34 +379,33 @@ func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 				return nil, nil
 			}
 		}
-	}
 
-	// Delegate to huh form for action selection.
-	return pr.handleFormMsg(msg)
-}
-
-func (pr *PublicRoom) handleFormMsg(msg tea.Msg) (Action, tea.Cmd) {
-	model, cmd := pr.form.Update(msg)
-	if f, ok := model.(*huh.Form); ok {
-		pr.form = f
-	}
-
-	for cmd != nil && pr.form.State != huh.StateCompleted && pr.form.State != huh.StateAborted {
-		next := cmd()
-		if next == nil {
-			break
+		numButtons := len(pr.buttons())
+		switch msg.String() {
+		case "tab", "right", "l":
+			pr.buttonIdx = (pr.buttonIdx + 1) % numButtons
+			pr.action = pr.buttonActions()[pr.buttonIdx]
+			return nil, nil
+		case "shift+tab", "left", "h":
+			pr.buttonIdx = (pr.buttonIdx - 1 + numButtons) % numButtons
+			pr.action = pr.buttonActions()[pr.buttonIdx]
+			return nil, nil
+		case "j":
+			// In the old layout j navigated down; map to right.
+			if pr.inRoom {
+				pr.buttonIdx = (pr.buttonIdx + 1) % numButtons
+				pr.action = pr.buttonActions()[pr.buttonIdx]
+				return nil, nil
+			}
+		case "k":
+			if pr.inRoom {
+				pr.buttonIdx = (pr.buttonIdx - 1 + numButtons) % numButtons
+				pr.action = pr.buttonActions()[pr.buttonIdx]
+				return nil, nil
+			}
+		case "enter":
+			return pr.resolveAction(), nil
 		}
-		model, cmd = pr.form.Update(next)
-		if f, ok := model.(*huh.Form); ok {
-			pr.form = f
-		}
-	}
-
-	if pr.form.State == huh.StateCompleted {
-		return pr.resolveAction(), nil
-	}
-	if pr.form.State == huh.StateAborted {
-		return ActionClose{}, nil
 	}
 
 	return nil, nil
@@ -440,12 +423,7 @@ func (pr *PublicRoom) resolveAction() Action {
 		if len(code) == 5 {
 			return ActionJoinRoom{RoomCode: code}
 		}
-		// Not enough chars, rebuild form and stay open.
-		if pr.inRoom {
-			pr.buildInRoomForm()
-		} else {
-			pr.buildJoinForm()
-		}
+		// Not enough chars, stay open.
 		return nil
 	default:
 		return ActionClose{}

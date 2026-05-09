@@ -454,9 +454,6 @@ func TestViewStatusLine_ConnectedNotInRoom(t *testing.T) {
 	if !strings.Contains(result, "TestUser") {
 		t.Errorf("expected 'TestUser' in status line, got %q", result)
 	}
-	if !strings.Contains(result, "[JOIN...]") {
-		t.Errorf("expected '[JOIN...]' in status line, got %q", result)
-	}
 }
 
 func TestViewStatusLine_ConnectedInPublicRoom(t *testing.T) {
@@ -957,10 +954,10 @@ func TestIntegration_PublicRoomJoinFlow(t *testing.T) {
 		joinedCode = code
 	}
 
-	// Navigate to Join option using 'j' (Close -> Create -> Join)
-	model, _ := a.Update(tea.KeyPressMsg{Code: 'j'})
+	// Navigate to Join option using tab (Close -> Create -> Join)
+	model, _ := a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	a = model.(*App)
-	model, _ = a.Update(tea.KeyPressMsg{Code: 'j'})
+	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	a = model.(*App)
 
 	// Activate Join
@@ -1215,13 +1212,13 @@ func TestJoinCreateRoomCloseFlow(t *testing.T) {
 	a.statusLine.connection = StatusConnected
 	a.statusLine.discovery = DiscoveryIP
 
-	// Step 1: Show popover (simulates clicking [JOIN...])
+	// Step 1: Show popover (simulates pressing 'j' for Room)
 	a.showRoomPopover()
 	if !a.popoverVisible() {
 		t.Fatal("expected popover visible after show")
 	}
 
-	// Step 2: Simulate room created event (auto-create on JOIN...)
+	// Step 2: Simulate room created event
 	msg := PublicRoomMsg{
 		RoomCreated: &RoomCreatedMsg{RoomCode: "ABCDE"},
 	}

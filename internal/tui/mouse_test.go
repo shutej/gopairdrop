@@ -38,7 +38,7 @@ func TestApp_HandleMouse_PeerListClick(t *testing.T) {
 	}
 }
 
-func TestApp_HandleMouse_JoinButton(t *testing.T) {
+func TestApp_HandleMouse_StatusLineNoJoinBadge(t *testing.T) {
 	a := NewApp()
 	a.ready = true
 	a.width = 80
@@ -46,16 +46,8 @@ func TestApp_HandleMouse_JoinButton(t *testing.T) {
 	a.statusLine.connection = StatusConnected
 
 	statusLine := a.viewStatusLine()
-	joinIdx := strings.Index(statusLine, "[JOIN...]")
-	if joinIdx < 0 {
-		t.Fatal("expected [JOIN...] in status line")
-	}
-
-	msg := tea.MouseClickMsg{X: joinIdx, Y: 0, Button: tea.MouseLeft}
-	a.handleMouse(msg)
-
-	if !a.popoverVisible() {
-		t.Error("expected popoverVisible to be true after clicking [JOIN...]")
+	if strings.Contains(statusLine, "[JOIN...]") {
+		t.Error("expected no [JOIN...] badge in status line")
 	}
 }
 
