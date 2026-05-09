@@ -612,15 +612,22 @@ func runEventLoop(
 					DeviceName:   pj.Peer.Name.DeviceName,
 					RTCSupported: pj.Peer.RTCSupported,
 					RoomType:     pj.RoomType,
+					RoomTypes:    map[string]string{pj.RoomType: pj.RoomID},
 				},
 			})
 
 		case pl := <-events.PeerLeft:
-			peerNamesMu.Lock()
-			delete(peerNames, pl.PeerID)
-			peerNamesMu.Unlock()
-			app.Send(tui.PeerLeftMsg{PeerID: pl.PeerID})
-			pm.RemovePeer(pl.PeerID)
+			if pl.Disconnect {
+				peerNamesMu.Lock()
+				delete(peerNames, pl.PeerID)
+				peerNamesMu.Unlock()
+				pm.RemovePeer(pl.PeerID)
+			}
+			app.Send(tui.PeerLeftMsg{
+				PeerID:     pl.PeerID,
+				RoomType:   pl.RoomType,
+				Disconnect: pl.Disconnect,
+			})
 
 		case ps := <-events.Peers:
 			peers := make([]tui.Peer, len(ps.Peers))
@@ -636,7 +643,11 @@ func runEventLoop(
 				}
 			}
 			peerNamesMu.Unlock()
-			app.Send(tui.PeersMsg{Peers: peers})
+			app.Send(tui.PeersMsg{
+				Peers:    peers,
+				RoomType: ps.RoomType,
+				RoomID:   ps.RoomID,
+			})
 
 			// We are the caller for peers already in the room.
 			// Initiate WebRTC connections so they can see us.

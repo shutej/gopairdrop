@@ -22,39 +22,141 @@ func NewPeerList(theme Theme) *PeerList {
 	}
 }
 
-// SetPeers replaces the entire peer list and resets selection to 0.
-func (p *PeerList) SetPeers(peers []Peer) {
-	p.peers = peers
-	p.selected = 0
+// SetRoomPeers merges peers for a specific room into the peer list.
+// Peers from other rooms are preserved. Peers that were in this room but
+// are no longer present are removed from this room (and removed entirely
+// if they have no remaining room memberships).
+func (p *PeerList) SetRoomPeers(peers []Peer, roomType, roomID string) {
+	// Build set of incoming peer IDs for this room.
+	incoming := make(map[string]Peer, len(peers))
+	for _, peer := range peers {
+		incoming[peer.ID] = peer
+	}
+
+	// Pass 1: remove this room from existing peers that are no longer in the
+	// incoming list. Walk backwards to allow safe removal.
+	for i := len(p.peers) - 1; i >= 0; i-- {
+		existing := &p.peers[i]
+		if existing.RoomTypes == nil {
+			continue
+		}
+		if _, inRoom := existing.RoomTypes[roomType]; !inRoom {
+			continue
+		}
+		if _, stillPresent := incoming[existing.ID]; stillPresent {
+			continue
+		}
+		// Peer was in this room but is no longer — remove room membership.
+		delete(existing.RoomTypes, roomType)
+		if len(existing.RoomTypes) == 0 {
+			p.peers = append(p.peers[:i], p.peers[i+1:]...)
+		} else {
+			existing.RoomType = pickPrimaryRoom(existing.RoomTypes)
+		}
+	}
+
+	// Pass 2: add or update peers from the incoming list.
+	for _, peer := range peers {
+		if idx := p.findPeer(peer.ID); idx >= 0 {
+			existing := &p.peers[idx]
+			existing.DisplayName = peer.DisplayName
+			existing.DeviceName = peer.DeviceName
+			existing.RTCSupported = peer.RTCSupported
+			if existing.RoomTypes == nil {
+				existing.RoomTypes = make(map[string]string)
+			}
+			existing.RoomTypes[roomType] = roomID
+			existing.RoomType = pickPrimaryRoom(existing.RoomTypes)
+		} else {
+			peer.RoomTypes = map[string]string{roomType: roomID}
+			peer.RoomType = roomType
+			p.peers = append(p.peers, peer)
+		}
+	}
+
+	// Clamp selection.
+	if p.selected >= len(p.peers) {
+		p.selected = len(p.peers) - 1
+	}
+	if p.selected < 0 {
+		p.selected = 0
+	}
 }
 
 // AddPeer adds a peer to the list. If a peer with the same ID already
-// exists, it is updated in place instead of appending a duplicate.
+// exists, it is updated in place (merging room memberships) instead of
+// appending a duplicate.
 func (p *PeerList) AddPeer(peer Peer) {
 	for i, existing := range p.peers {
 		if existing.ID == peer.ID {
-			p.peers[i] = peer
+			p.peers[i].DisplayName = peer.DisplayName
+			p.peers[i].DeviceName = peer.DeviceName
+			p.peers[i].RTCSupported = peer.RTCSupported
+			if p.peers[i].RoomTypes == nil {
+				p.peers[i].RoomTypes = make(map[string]string)
+			}
+			if peer.RoomTypes != nil {
+				for rt, rid := range peer.RoomTypes {
+					p.peers[i].RoomTypes[rt] = rid
+				}
+			} else if peer.RoomType != "" {
+				p.peers[i].RoomTypes[peer.RoomType] = ""
+			}
+			p.peers[i].RoomType = pickPrimaryRoom(p.peers[i].RoomTypes)
 			return
 		}
+	}
+	if peer.RoomTypes == nil && peer.RoomType != "" {
+		peer.RoomTypes = map[string]string{peer.RoomType: ""}
 	}
 	p.peers = append(p.peers, peer)
 }
 
-// RemovePeer removes a peer by ID. Adjusts selection if it would
-// be out of bounds after removal.
-func (p *PeerList) RemovePeer(id string) {
+// RemovePeerFromRoom removes a specific room type from a peer. The peer is
+// only removed from the list entirely when it has no remaining rooms.
+// Adjusts selection if needed.
+func (p *PeerList) RemovePeerFromRoom(peerID, roomType string) {
+	idx := p.findPeer(peerID)
+	if idx < 0 {
+		return
+	}
+	existing := &p.peers[idx]
+	delete(existing.RoomTypes, roomType)
+	if len(existing.RoomTypes) == 0 {
+		p.peers = append(p.peers[:idx], p.peers[idx+1:]...)
+		if p.selected >= len(p.peers) {
+			p.selected = len(p.peers) - 1
+		}
+		if p.selected < 0 {
+			p.selected = 0
+		}
+	} else {
+		existing.RoomType = pickPrimaryRoom(existing.RoomTypes)
+	}
+}
+
+// findPeer returns the index of a peer by ID, or -1 if not found.
+func (p *PeerList) findPeer(id string) int {
 	for i, peer := range p.peers {
 		if peer.ID == id {
-			p.peers = append(p.peers[:i], p.peers[i+1:]...)
-			if p.selected >= len(p.peers) {
-				p.selected = len(p.peers) - 1
-			}
-			if p.selected < 0 {
-				p.selected = 0
-			}
-			break
+			return i
 		}
 	}
+	return -1
+}
+
+// pickPrimaryRoom selects the display room type from a RoomTypes map.
+// Prefers "secret" > "public" > "ip" for badge display.
+func pickPrimaryRoom(roomTypes map[string]string) string {
+	for _, pref := range []string{"secret", "public", "ip"} {
+		if _, ok := roomTypes[pref]; ok {
+			return pref
+		}
+	}
+	for rt := range roomTypes {
+		return rt
+	}
+	return ""
 }
 
 // SelectNext moves selection down, wrapping around.

@@ -209,7 +209,9 @@ main_switch:
 		return a, tea.Batch(a.msgReader(), cmd)
 
 	case PeerLeftMsg:
-		a.peerList.RemovePeer(msg.PeerID)
+		if msg.Disconnect {
+			a.peerList.RemovePeerFromRoom(msg.PeerID, msg.RoomType)
+		}
 		return a, a.msgReader()
 
 	case PeerDisplayNameChangedMsg:
@@ -217,7 +219,7 @@ main_switch:
 		return a, a.msgReader()
 
 	case PeersMsg:
-		a.peerList.SetPeers(msg.Peers)
+		a.peerList.SetRoomPeers(msg.Peers, msg.RoomType, msg.RoomID)
 		return a, a.msgReader()
 
 	// --- Transfer messages ---
@@ -455,11 +457,13 @@ func (a *App) handleChannelMsg(m tea.Msg) {
 	case PeerJoinedMsg:
 		a.peerList.AddPeer(msg.Peer)
 	case PeerLeftMsg:
-		a.peerList.RemovePeer(msg.PeerID)
+		if msg.Disconnect {
+			a.peerList.RemovePeerFromRoom(msg.PeerID, msg.RoomType)
+		}
 	case PeerDisplayNameChangedMsg:
 		a.peerList.UpdatePeerDisplayName(msg.PeerID, msg.DisplayName)
 	case PeersMsg:
-		a.peerList.SetPeers(msg.Peers)
+		a.peerList.SetRoomPeers(msg.Peers, msg.RoomType, msg.RoomID)
 	case PublicRoomMsg:
 		_, _ = a.handlePublicRoomMsg(msg)
 	case addMessageMsg:
@@ -1034,9 +1038,10 @@ func (a *App) resolvePeerName(peerID string) string {
 	return a.peerList.ResolveName(peerID)
 }
 
-// RemovePeer removes a peer from the list.
-func (a *App) RemovePeer(id string) {
-	a.peerList.RemovePeer(id)
+// RemovePeerFromRoom removes a peer's room membership. The peer is only
+// fully removed when it has no remaining rooms.
+func (a *App) RemovePeerFromRoom(id, roomType string) {
+	a.peerList.RemovePeerFromRoom(id, roomType)
 }
 
 // SetConnectionStatus updates the connection status.

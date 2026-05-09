@@ -13,7 +13,7 @@ import (
 
 func TestApp_HandleKey_UpInPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}}, "ip", "10.0.0.1")
 	a.peerList.SelectNext() // select index 1
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
@@ -25,7 +25,7 @@ func TestApp_HandleKey_UpInPeerList(t *testing.T) {
 
 func TestApp_HandleKey_DownInPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}}, "ip", "10.0.0.1")
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 
@@ -36,7 +36,7 @@ func TestApp_HandleKey_DownInPeerList(t *testing.T) {
 
 func TestApp_HandleKey_Up_WrapAround(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}}, "ip", "10.0.0.1")
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 
@@ -47,7 +47,7 @@ func TestApp_HandleKey_Up_WrapAround(t *testing.T) {
 
 func TestApp_HandleKey_Down_WrapAround(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}}, "ip", "10.0.0.1")
 	a.peerList.SelectIndex(2) // start at last
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -80,7 +80,7 @@ func TestApp_HandleKey_Down_NoPeers(t *testing.T) {
 func TestApp_HandleKey_Up_NotInPeerList(t *testing.T) {
 	a := NewApp()
 	a.state = StatePairing
-	a.peerList.SetPeers([]Peer{{ID: "p1"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}}, "ip", "10.0.0.1")
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 
@@ -91,7 +91,7 @@ func TestApp_HandleKey_Up_NotInPeerList(t *testing.T) {
 
 func TestApp_HandleKey_Enter_PeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "TestPeer", DeviceName: "TestDevice"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "TestPeer", DeviceName: "TestDevice"}}, "ip", "10.0.0.1")
 
 	a, _ = a.handleEnter()
 
@@ -177,12 +177,12 @@ func TestApp_AddPeer(t *testing.T) {
 	}
 }
 
-func TestApp_RemovePeer(t *testing.T) {
+func TestApp_RemovePeerFromRoom(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Alice"}, {ID: "p2", DisplayName: "Bob"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Alice"}, {ID: "p2", DisplayName: "Bob"}}, "ip", "10.0.0.1")
 	a.peerList.SelectNext() // select Bob
 
-	a.RemovePeer("p1")
+	a.RemovePeerFromRoom("p1", "ip")
 
 	if a.peerList.Len() != 1 {
 		t.Fatalf("expected 1 peer, got %d", a.peerList.Len())
@@ -192,12 +192,12 @@ func TestApp_RemovePeer(t *testing.T) {
 	}
 }
 
-func TestApp_RemovePeer_SelectedAtEnd(t *testing.T) {
+func TestApp_RemovePeerFromRoom_SelectedAtEnd(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}}, "ip", "10.0.0.1")
 	a.peerList.SelectNext() // select index 1
 
-	a.RemovePeer("p2")
+	a.RemovePeerFromRoom("p2", "ip")
 
 	if a.peerList.SelectedIndex() != 0 {
 		t.Errorf("expected selectedPeer 0 after removing last peer, got %d", a.peerList.SelectedIndex())
@@ -417,7 +417,7 @@ func TestApp_HandleKey_Escape_FromPairing(t *testing.T) {
 
 func TestApp_HandleKey_Up_NoStateChange(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}}, "ip", "10.0.0.1")
 	a.state = StatePeerList
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
@@ -429,7 +429,7 @@ func TestApp_HandleKey_Up_NoStateChange(t *testing.T) {
 
 func TestApp_HandleKey_Down_NoStateChange(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}}, "ip", "10.0.0.1")
 	a.state = StatePeerList
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -873,7 +873,7 @@ func TestIntegration_DisplayNameEdit(t *testing.T) {
 
 func TestIntegration_PeerNavigation(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}}, "ip", "10.0.0.1")
 
 	_, err := a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if err != nil {
@@ -1062,7 +1062,7 @@ func TestIntegration_RoomCodeInput(t *testing.T) {
 
 func TestApp_SendFilesMsg_TransitionsToTransferProgress(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Alice"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Alice"}}, "ip", "10.0.0.1")
 
 	var sentPeerID string
 	var sentPaths []string
@@ -1195,7 +1195,7 @@ func TestApp_TransferFailed_NoDoubleCancelOnEscape(t *testing.T) {
 
 func TestApp_resolvePeerName(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Alice"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Alice"}}, "ip", "10.0.0.1")
 
 	name := a.resolvePeerName("p1")
 	if name != "Alice" {
@@ -1280,7 +1280,7 @@ func TestApp_HandleKey_N_NoOpInEditMode(t *testing.T) {
 
 func TestApp_HandleKey_Up_IgnoredWhenFocusNotPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}}, "ip", "10.0.0.1")
 	a.peerList.SelectNext() // index 1
 	a.focus = FocusDialog
 
@@ -1293,7 +1293,7 @@ func TestApp_HandleKey_Up_IgnoredWhenFocusNotPeerList(t *testing.T) {
 
 func TestApp_HandleKey_Down_IgnoredWhenFocusNotPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}}, "ip", "10.0.0.1")
 	a.focus = FocusDialog
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -1305,7 +1305,7 @@ func TestApp_HandleKey_Down_IgnoredWhenFocusNotPeerList(t *testing.T) {
 
 func TestApp_HandleKey_Enter_IgnoredWhenFocusNotPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Peer"}}, "ip", "10.0.0.1")
 	a.focus = FocusDialog
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -1320,7 +1320,7 @@ func TestApp_HandleKey_Enter_IgnoredWhenFocusNotPeerList(t *testing.T) {
 
 func TestApp_HandleKey_T_IgnoredWhenFocusNotPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1", DisplayName: "Peer"}}, "ip", "10.0.0.1")
 	a.focus = FocusDialog
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 't'})
@@ -1346,7 +1346,7 @@ func TestApp_HandleKey_P_IgnoredWhenFocusNotPeerList(t *testing.T) {
 
 func TestApp_HandleKey_Up_WorksWithFocusPeerList(t *testing.T) {
 	a := NewApp()
-	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SetRoomPeers([]Peer{{ID: "p1"}, {ID: "p2"}}, "ip", "10.0.0.1")
 	a.peerList.SelectNext() // index 1
 	a.focus = FocusPeerList
 

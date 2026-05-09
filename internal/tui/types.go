@@ -26,7 +26,8 @@ type Peer struct {
 	DisplayName  string
 	DeviceName   string
 	RTCSupported bool
-	RoomType     string // "ip", "secret", or "public"
+	RoomType     string            // primary room type for display badge
+	RoomTypes    map[string]string // roomType -> roomID (tracks multi-room membership)
 }
 
 // FileInfo describes a single file in a transfer request.
@@ -129,12 +130,16 @@ type PeerJoinedMsg struct {
 
 // PeerLeftMsg is a bubbletea message when a peer leaves.
 type PeerLeftMsg struct {
-	PeerID string
+	PeerID     string
+	RoomType   string
+	Disconnect bool
 }
 
-// PeersMsg is a bubbletea message with the full peer list.
+// PeersMsg is a bubbletea message with the peer list for a specific room.
 type PeersMsg struct {
-	Peers []Peer
+	Peers    []Peer
+	RoomType string
+	RoomID   string
 }
 
 // PeerDisplayNameChangedMsg is received when a remote peer changes their display name.
