@@ -3,8 +3,10 @@ package pairdrop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 )
 
@@ -669,6 +671,59 @@ func TestDispatchDisplayName_KeepsOriginalWhenEmpty(t *testing.T) {
 	}
 	if c.PeerIDHash() != "original-hash" {
 		t.Errorf("expected peer hash 'original-hash', got %q", c.PeerIDHash())
+	}
+}
+
+func TestDispatchDisplayName_ConcurrentPeerIDAccess(t *testing.T) {
+	c := testClient()
+	defer c.cancel()
+
+	// Drain the DisplayName channel so dispatchCritical doesn't block.
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		for {
+			select {
+			case <-c.events.DisplayName:
+			case <-c.ctx.Done():
+				return
+			}
+		}
+	}()
+
+	const goroutines = 100
+	var wg sync.WaitGroup
+	wg.Add(goroutines * 2)
+
+	// Writers: dispatch DisplayName messages that update peerID and peerHash.
+	for i := range goroutines {
+		go func(i int) {
+			defer wg.Done()
+			c.dispatch(&DisplayName{
+				Type:       MessageDisplayName,
+				PeerID:     fmt.Sprintf("peer-%d", i),
+				PeerIDHash: fmt.Sprintf("hash-%d", i),
+			})
+		}(i)
+	}
+
+	// Readers: concurrently read PeerID and PeerIDHash.
+	for range goroutines {
+		go func() {
+			defer wg.Done()
+			_ = c.PeerID()
+			_ = c.PeerIDHash()
+		}()
+	}
+
+	wg.Wait()
+
+	// After all dispatches complete, both fields should be non-empty.
+	if c.PeerID() == "" {
+		t.Error("expected PeerID to be non-empty after concurrent dispatches")
+	}
+	if c.PeerIDHash() == "" {
+		t.Error("expected PeerIDHash to be non-empty after concurrent dispatches")
 	}
 }
 

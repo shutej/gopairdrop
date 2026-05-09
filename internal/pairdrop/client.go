@@ -159,7 +159,10 @@ func NewClient(config ServerConfig, events ClientEvents, logger *slog.Logger) *C
 
 // Connect establishes the WebSocket connection to the PairDrop server.
 func (c *Client) Connect() error {
+	c.mu.Lock()
 	c.peerID = uuid.New().String()
+	peerID := c.peerID
+	c.mu.Unlock()
 
 	serverURL, err := url.Parse(c.config.URL)
 	if err != nil {
@@ -167,7 +170,7 @@ func (c *Client) Connect() error {
 	}
 	params := serverURL.Query()
 	params.Set("webrtc_supported", "true")
-	params.Set("peer_id", c.peerID)
+	params.Set("peer_id", peerID)
 	serverURL.RawQuery = params.Encode()
 
 	dialer := websocket.Dialer{
@@ -254,11 +257,15 @@ func (c *Client) IsClosed() bool {
 
 // PeerID returns the client's generated peer ID.
 func (c *Client) PeerID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.peerID
 }
 
 // PeerIDHash returns the computed peer ID hash.
 func (c *Client) PeerIDHash() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.peerHash
 }
 
@@ -555,11 +562,15 @@ func (c *Client) dispatch(msg any) {
 		// The server is the authority for the peer ID and its hash. The hash
 		// is computed using a per-instance random secret that is never shared
 		// with clients, so we must accept whatever the server tells us.
-		if m.PeerIDHash != "" {
-			c.peerHash = m.PeerIDHash
-		}
-		if m.PeerID != "" {
-			c.peerID = m.PeerID
+		if m.PeerIDHash != "" || m.PeerID != "" {
+			c.mu.Lock()
+			if m.PeerIDHash != "" {
+				c.peerHash = m.PeerIDHash
+			}
+			if m.PeerID != "" {
+				c.peerID = m.PeerID
+			}
+			c.mu.Unlock()
 		}
 		dispatchCritical(c, c.events.DisplayName, *m, string(MessageDisplayName))
 	case *PeerJoined:
