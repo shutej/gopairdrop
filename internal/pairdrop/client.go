@@ -30,7 +30,7 @@ func (c ServerConfig) PairingURL(pairKey string) string {
 	if c.WebURL == "" {
 		return ""
 	}
-	return c.WebURL + "/?pairKey=" + url.QueryEscape(pairKey)
+	return c.WebURL + "/?pair_key=" + url.QueryEscape(pairKey)
 }
 
 // RoomURL returns the full URL for a public room code, suitable for QR codes.
@@ -39,7 +39,7 @@ func (c ServerConfig) RoomURL(roomCode string) string {
 	if c.WebURL == "" {
 		return ""
 	}
-	return c.WebURL + "/?publicRoomId=" + url.QueryEscape(roomCode)
+	return c.WebURL + "/?room_id=" + url.QueryEscape(roomCode)
 }
 
 // DefaultServer is the public PairDrop instance.

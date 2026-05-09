@@ -29,13 +29,13 @@ func TestServerConfig_PairingURL(t *testing.T) {
 			name:    "simple key",
 			webURL:  "https://pairdrop.net",
 			pairKey: "abc123",
-			want:    "https://pairdrop.net/?pairKey=abc123",
+			want:    "https://pairdrop.net/?pair_key=abc123",
 		},
 		{
 			name:    "key with special characters",
 			webURL:  "https://pairdrop.net",
 			pairKey: "a&b=c d",
-			want:    "https://pairdrop.net/?pairKey=a%26b%3Dc+d",
+			want:    "https://pairdrop.net/?pair_key=a%26b%3Dc+d",
 		},
 	}
 
@@ -66,13 +66,13 @@ func TestServerConfig_RoomURL(t *testing.T) {
 			name:     "simple code",
 			webURL:   "https://pairdrop.net",
 			roomCode: "room1",
-			want:     "https://pairdrop.net/?publicRoomId=room1",
+			want:     "https://pairdrop.net/?room_id=room1",
 		},
 		{
 			name:     "code with special characters",
 			webURL:   "https://pairdrop.net",
 			roomCode: "room/1&x=y",
-			want:     "https://pairdrop.net/?publicRoomId=room%2F1%26x%3Dy",
+			want:     "https://pairdrop.net/?room_id=room%2F1%26x%3Dy",
 		},
 	}
 

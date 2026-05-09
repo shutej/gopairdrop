@@ -22,7 +22,7 @@ func TestNewPublicRoom(t *testing.T) {
 
 func TestPublicRoomSetRoomCode(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
-	pr.RoomURL = func(code string) string { return "https://example.com/?publicRoomId=" + code }
+	pr.RoomURL = func(code string) string { return "https://example.com/?room_id=" + code }
 	pr.SetRoomCode("ABC12")
 
 	if !pr.inRoom {
