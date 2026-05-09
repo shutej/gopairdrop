@@ -927,19 +927,22 @@ func (a *App) handlePairingJoined(msg PairingJoinedMsg) (*App, tea.Cmd) {
 // --- Overlay helpers ---
 
 // showRoomPopover opens the public room popover via the overlay stack.
+// When not already in a room, it auto-creates one (matching PairDrop web
+// behavior) so the user immediately sees a QR code and room code.
 func (a *App) showRoomPopover() tea.Cmd {
 	if a.roomPopover == nil {
 		a.roomPopover = NewPublicRoom(a.theme)
 		a.roomPopover.RoomURL = a.RoomURLFunc
 	}
-	// Only reset to join mode if not already in a room.
-	// Calling SetJoinMode when already in a room clears input focus and text
-	// unnecessarily, since SetRoomCode would immediately overwrite the state.
 	var cmd tea.Cmd
 	if a.statusLine.PublicRoomCode() != "" {
 		cmd = a.roomPopover.SetRoomCode(a.statusLine.PublicRoomCode())
 	} else {
+		// Auto-create a room so the dialog opens with a QR code.
 		cmd = a.roomPopover.SetJoinMode()
+		if a.OnCreateRoom != nil {
+			a.OnCreateRoom()
+		}
 	}
 	a.overlay.OpenDialog(a.roomPopover)
 	return cmd

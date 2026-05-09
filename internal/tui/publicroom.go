@@ -164,6 +164,8 @@ func (pr *PublicRoom) SetJoinMode() tea.Cmd {
 }
 
 // generateQR generates the QR code string for the current room code.
+// Uses half-block characters (▀▄█) for compact rendering that fits within
+// the dialog width.
 func (pr *PublicRoom) generateQR() {
 	if pr.roomCode == "" {
 		pr.qrString = ""
@@ -181,10 +183,10 @@ func (pr *PublicRoom) generateQR() {
 
 	var buf bytes.Buffer
 	qrterminal.GenerateWithConfig(roomURL, qrterminal.Config{
-		Writer:    &buf,
-		BlackChar: pr.theme.QRBlackChar,
-		WhiteChar: pr.theme.QRWhiteChar,
-		QuietZone: 1,
+		Writer:     &buf,
+		Level:      qrterminal.L,
+		HalfBlocks: true,
+		QuietZone:  1,
 	})
 	pr.qrString = buf.String()
 }
@@ -214,7 +216,8 @@ func (pr *PublicRoom) center(text string, width int) string {
 // viewInRoom renders when we're in a room (QR + code visible).
 func (pr *PublicRoom) viewInRoom() string {
 	var sb strings.Builder
-	contentWidth := DialogContentWidthWide
+	// boxStyle uses Padding(0,1) which takes 2 chars from the width.
+	contentWidth := DialogContentWidthWide - 2
 
 	// QR code section (centered)
 	if pr.qrString != "" {
@@ -232,7 +235,7 @@ func (pr *PublicRoom) viewInRoom() string {
 	sb.WriteString("\n\n")
 
 	// Instruction text
-	inviteText := "Input this room ID on another device or scan the QR-code."
+	inviteText := "Input this room ID on another\ndevice or scan the QR-code."
 	sb.WriteString(pr.center(inviteText, contentWidth))
 	sb.WriteString("\n\n")
 
@@ -244,7 +247,7 @@ func (pr *PublicRoom) viewInRoom() string {
 	sb.WriteString(pr.center(pr.renderInputBoxes(), contentWidth))
 	sb.WriteString("\n\n")
 
-	joinHint := "Enter room ID from another device to join room."
+	joinHint := "Enter room ID from another\ndevice to join room."
 	sb.WriteString(pr.center(joinHint, contentWidth))
 	sb.WriteString("\n\n")
 
@@ -257,13 +260,13 @@ func (pr *PublicRoom) viewInRoom() string {
 // viewJoinMode renders when user is typing a room code (no QR).
 func (pr *PublicRoom) viewJoinMode() string {
 	var sb strings.Builder
-	contentWidth := DialogContentWidthWide
+	contentWidth := DialogContentWidthWide - 2
 
 	// Input boxes in a single horizontal row
 	sb.WriteString(pr.center(pr.renderInputBoxes(), contentWidth))
 	sb.WriteString("\n\n")
 
-	hint := "Enter room ID from another device to join room."
+	hint := "Enter room ID from another\ndevice to join room."
 	sb.WriteString(pr.center(hint, contentWidth))
 	sb.WriteString("\n\n")
 

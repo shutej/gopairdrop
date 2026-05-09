@@ -292,6 +292,43 @@ func TestPublicRoomAppLeaveAction(t *testing.T) {
 	}
 }
 
+func TestPublicRoomAutoCreateOnFirstOpen(t *testing.T) {
+	app := NewApp()
+	createCalled := false
+	app.OnCreateRoom = func() {
+		createCalled = true
+	}
+
+	// Pressing 'j' when not in a room should auto-create one.
+	app.Update(tea.KeyPressMsg{Code: 'j'})
+
+	if !app.popoverVisible() {
+		t.Error("popover should be visible after pressing j")
+	}
+	if !createCalled {
+		t.Error("OnCreateRoom should have been called automatically")
+	}
+}
+
+func TestPublicRoomNoAutoCreateWhenInRoom(t *testing.T) {
+	app := NewApp()
+	app.statusLine.SetRoomID("abc12")
+	createCalled := false
+	app.OnCreateRoom = func() {
+		createCalled = true
+	}
+
+	// Pressing 'j' when already in a room should NOT auto-create.
+	app.Update(tea.KeyPressMsg{Code: 'j'})
+
+	if !app.popoverVisible() {
+		t.Error("popover should be visible after pressing j")
+	}
+	if createCalled {
+		t.Error("OnCreateRoom should NOT have been called when already in a room")
+	}
+}
+
 func TestPublicRoomHandleMsgEsc(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
