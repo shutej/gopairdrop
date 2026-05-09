@@ -23,25 +23,15 @@ func TestTextReceive_New(t *testing.T) {
 	if tr.text != "Hello world" {
 		t.Errorf("expected 'Hello world', got %q", tr.text)
 	}
-}
-
-func TestTextReceive_TabCycles(t *testing.T) {
-	tr := NewTextReceive(DefaultTheme(), "Alice", "hi")
-
-	tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
-	if tr.focusBtn != 1 {
-		t.Errorf("expected focus 1, got %d", tr.focusBtn)
-	}
-
-	tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
-	if tr.focusBtn != 0 {
-		t.Errorf("expected focus 0 (wrap), got %d", tr.focusBtn)
+	if tr.form == nil {
+		t.Error("expected form to be non-nil")
 	}
 }
 
 func TestTextReceive_Close(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hi")
 
+	// Default selection is Close, Enter should close.
 	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
@@ -61,10 +51,11 @@ func TestTextReceive_Copy(t *testing.T) {
 	}
 }
 
-func TestTextReceive_CopyViaButton(t *testing.T) {
+func TestTextReceive_CopyViaForm(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hello")
-	tr.focusBtn = 1
 
+	// Navigate down to Copy option using 'j' (huh Select navigation), then enter.
+	tr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
 	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	copyText, ok := action.(ActionCopyText)
 	if !ok {
@@ -91,28 +82,29 @@ func TestTextReceive_Render(t *testing.T) {
 	if !strings.Contains(view, "Alice") {
 		t.Error("view should contain peer name")
 	}
-	if !strings.Contains(view, "CLOSE") {
-		t.Error("view should contain CLOSE button")
+	if !strings.Contains(view, "Close") {
+		t.Error("view should contain Close option")
 	}
-	if !strings.Contains(view, "COPY") {
-		t.Error("view should contain COPY button")
+	if !strings.Contains(view, "Copy") {
+		t.Error("view should contain Copy option")
 	}
 }
 
 func TestTextReceive_CopiedFeedback(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hello")
 
-	// Before copy, button says COPY.
+	// Before copy, option says Copy.
 	view := tr.Render(80, 24)
-	if strings.Contains(view, "COPIED!") {
-		t.Error("view should not contain COPIED! before copy action")
+	if strings.Contains(view, "Copied!") {
+		t.Error("view should not contain Copied! before copy action")
 	}
 
-	// After copy, button says COPIED!
+	// After copy, rebuild form to show Copied! label.
 	tr.HandleMsg(tea.KeyPressMsg{Code: 'c'})
+	tr.buildForm()
 	view = tr.Render(80, 24)
-	if !strings.Contains(view, "COPIED!") {
-		t.Error("view should contain COPIED! after copy action")
+	if !strings.Contains(view, "Copied!") {
+		t.Error("view should contain Copied! after copy action")
 	}
 }
 

@@ -26,7 +26,7 @@ const pairingDigitCount = 6
 const DevicePairingDialogID = "device-pairing"
 
 // DevicePairing is the full device pairing component.
-// In Initiate mode it shows QR code + 6-digit code + CANCEL button.
+// In Initiate mode it shows QR code + 6-digit code + Cancel select.
 // In Join mode it uses a huh.Form with a single Input for the 6-digit code.
 type DevicePairing struct {
 	theme      Theme
@@ -44,6 +44,10 @@ type DevicePairing struct {
 	joinKey string
 	confirm bool
 
+	// Initiate mode form fields.
+	initiateForm   *huh.Form
+	initiateAction string
+
 	// PairingURL is a function that returns the full pairing URL for a given
 	// pair key, suitable for embedding in a QR code. This is injected by
 	// main.go to avoid hardcoding pairdrop.net in the TUI layer.
@@ -56,7 +60,21 @@ func NewDevicePairing(theme Theme) *DevicePairing {
 		theme: theme,
 	}
 	dp.buildJoinForm()
+	dp.buildInitiateForm()
 	return dp
+}
+
+func (dp *DevicePairing) buildInitiateForm() {
+	dp.initiateAction = "cancel"
+	dp.initiateForm = huh.NewForm(
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Options(huh.NewOption("Cancel", "cancel")).
+				Value(&dp.initiateAction),
+		),
+	).WithShowHelp(false)
+	dp.initiateForm.SubmitCmd = nil
+	dp.initiateForm.CancelCmd = nil
 }
 
 func (dp *DevicePairing) buildJoinForm() {
@@ -99,6 +117,7 @@ func (dp *DevicePairing) SetInitiated(pairKey, roomSecret string) {
 	dp.roomSecret = roomSecret
 	dp.waiting = true
 	dp.error = ""
+	dp.buildInitiateForm()
 	dp.generateQR()
 }
 
@@ -146,13 +165,13 @@ func (dp *DevicePairing) generateQR() {
 	dp.qrString = buf.String()
 }
 
-// Init initializes the DevicePairing component. For Join mode, this returns
-// the huh form's init command.
+// Init initializes the DevicePairing component. Returns the huh form's
+// init command for the current mode.
 func (dp *DevicePairing) Init() tea.Cmd {
 	if dp.mode == PairModeJoin {
 		return dp.form.Init()
 	}
-	return nil
+	return dp.initiateForm.Init()
 }
 
 // ID implements Dialog.
@@ -174,9 +193,10 @@ func (dp *DevicePairing) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 		if msg.String() == "esc" {
 			return ActionClose{}, nil
 		}
-		if dp.mode == PairModeInitiate {
-			return dp.handleInitiateKey(msg), nil
-		}
+	}
+
+	if dp.mode == PairModeInitiate {
+		return dp.handleInitiateMsg(msg), nil
 	}
 
 	if dp.mode == PairModeJoin {
@@ -195,14 +215,37 @@ func (dp *DevicePairing) Update(msg tea.Msg) (*DevicePairing, tea.Cmd) {
 		}
 		return dp, cmd
 	}
+	if dp.mode == PairModeInitiate {
+		m, cmd := dp.initiateForm.Update(msg)
+		if f, ok := m.(*huh.Form); ok {
+			dp.initiateForm = f
+		}
+		return dp, cmd
+	}
 	return dp, nil
 }
 
-func (dp *DevicePairing) handleInitiateKey(msg tea.KeyPressMsg) Action {
-	switch msg.String() {
-	case "enter":
+func (dp *DevicePairing) handleInitiateMsg(msg tea.Msg) Action {
+	m, cmd := dp.initiateForm.Update(msg)
+	if f, ok := m.(*huh.Form); ok {
+		dp.initiateForm = f
+	}
+
+	for cmd != nil && dp.initiateForm.State != huh.StateCompleted && dp.initiateForm.State != huh.StateAborted {
+		next := cmd()
+		if next == nil {
+			break
+		}
+		m, cmd = dp.initiateForm.Update(next)
+		if f, ok := m.(*huh.Form); ok {
+			dp.initiateForm = f
+		}
+	}
+
+	if dp.initiateForm.State == huh.StateCompleted || dp.initiateForm.State == huh.StateAborted {
 		return ActionClose{}
 	}
+
 	return nil
 }
 
@@ -288,10 +331,7 @@ func (dp *DevicePairing) viewInitiate(contentWidth int) string {
 	}
 
 	sb.WriteString("\n")
-
-	// Cancel button.
-	cancelBtn := Button{Label: "CANCEL", Active: true}
-	sb.WriteString(Buttons([]Button{cancelBtn}, dp.theme.Buttons, contentWidth-2))
+	sb.WriteString(dp.initiateForm.View())
 
 	return sb.String()
 }

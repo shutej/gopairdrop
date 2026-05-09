@@ -165,7 +165,7 @@ type TransferProgressMsg struct {
 
 	// Per-file progress (separate from overall transfer progress).
 	FileBytesDone int64 // bytes done for the current file
-	FileTotalSize  int64 // total size of the current file
+	FileTotalSize int64 // total size of the current file
 }
 
 // TransferCompleteMsg signals a transfer finished successfully.

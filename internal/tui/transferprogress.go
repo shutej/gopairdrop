@@ -22,10 +22,10 @@ type TransferProgress struct {
 	peerName string
 
 	// Current file state.
-	fileIdx        int
-	fileName       string
+	fileIdx       int
+	fileName      string
 	fileBytesDone int64
-	fileTotalSize  int64
+	fileTotalSize int64
 
 	// Overall transfer progress.
 	bytesTransferred int64

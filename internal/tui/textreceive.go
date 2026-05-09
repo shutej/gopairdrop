@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
 )
@@ -14,8 +15,13 @@ import (
 // urlPattern matches http(s) URLs in text for highlighting.
 var urlPattern = regexp.MustCompile(`https?://[^\s<>"` + "`" + `\x00-\x1f]+`)
 
-// TextReceiveDialogID is the unique identifier for TextReceive dialogs.
-const TextReceiveDialogID = "text-receive"
+const (
+	// TextReceiveDialogID is the unique identifier for TextReceive dialogs.
+	TextReceiveDialogID = "text-receive"
+
+	trActionClose = "close"
+	trActionCopy  = "copy"
+)
 
 // TextReceive displays a received text message.
 type TextReceive struct {
@@ -23,10 +29,12 @@ type TextReceive struct {
 	peerName string
 	text     string
 	viewport viewport.Model
-	focusBtn int // 0=close, 1=copy
 	width    int
 	height   int
 	copied   bool // true after successful copy, for button label feedback
+
+	form   *huh.Form
+	choice string
 }
 
 // NewTextReceive creates a new TextReceive dialog.
@@ -35,12 +43,35 @@ func NewTextReceive(theme Theme, peerName, text string) *TextReceive {
 	vp.SoftWrap = true
 	vp.SetContent(highlightURLs(text, theme))
 
-	return &TextReceive{
+	tr := &TextReceive{
 		theme:    theme,
 		peerName: peerName,
 		text:     text,
 		viewport: vp,
 	}
+	tr.buildForm()
+	return tr
+}
+
+func (tr *TextReceive) buildForm() {
+	copyLabel := "Copy"
+	if tr.copied {
+		copyLabel = "Copied!"
+	}
+	tr.choice = trActionClose
+	tr.form = huh.NewForm(
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Options(
+					huh.NewOption("Close", trActionClose),
+					huh.NewOption(copyLabel, trActionCopy),
+				).
+				Value(&tr.choice),
+		),
+	).WithShowHelp(false)
+	tr.form.SubmitCmd = nil
+	tr.form.CancelCmd = nil
+	tr.form.Init()
 }
 
 // highlightURLs applies underline styling to URLs found in text.
@@ -69,29 +100,52 @@ func (tr *TextReceive) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 		tr.viewport.SetHeight(min(msg.Height-10, 8))
 		return nil, nil
 	case tea.KeyPressMsg:
-		return tr.handleKey(msg), nil
+		switch msg.String() {
+		case "up", "down", "pgup", "pgdown":
+			tr.viewport, _ = tr.viewport.Update(msg)
+			return nil, nil
+		case "c":
+			return tr.copyAndReturn(), nil
+		case "esc":
+			return ActionClose{}, nil
+		}
 	}
+
+	// Delegate to huh form.
+	model, cmd := tr.form.Update(msg)
+	if f, ok := model.(*huh.Form); ok {
+		tr.form = f
+	}
+
+	for cmd != nil && tr.form.State != huh.StateCompleted && tr.form.State != huh.StateAborted {
+		next := cmd()
+		if next == nil {
+			break
+		}
+		model, cmd = tr.form.Update(next)
+		if f, ok := model.(*huh.Form); ok {
+			tr.form = f
+		}
+	}
+
+	if tr.form.State == huh.StateCompleted {
+		return tr.resolveAction(), nil
+	}
+	if tr.form.State == huh.StateAborted {
+		return ActionClose{}, nil
+	}
+
 	return nil, nil
 }
 
-func (tr *TextReceive) handleKey(msg tea.KeyPressMsg) Action {
-	switch msg.String() {
-	case "tab", "shift+tab":
-		tr.focusBtn = (tr.focusBtn + 1) % 2
-	case "enter":
-		if tr.focusBtn == 0 {
-			return ActionClose{}
-		} else if tr.focusBtn == 1 {
-			return tr.copyAndReturn()
-		}
-	case "c":
+// resolveAction maps the selected choice to an Action type.
+func (tr *TextReceive) resolveAction() Action {
+	switch tr.choice {
+	case trActionCopy:
 		return tr.copyAndReturn()
-	case "esc":
+	default:
 		return ActionClose{}
-	case "up", "down", "pgup", "pgdown":
-		tr.viewport, _ = tr.viewport.Update(msg)
 	}
-	return nil
 }
 
 // copyAndReturn writes the text to the system clipboard and returns ActionCopyText.
@@ -101,17 +155,13 @@ func (tr *TextReceive) copyAndReturn() Action {
 	return ActionCopyText{Text: tr.text}
 }
 
-// HandleMouseClick handles a mouse click at component-relative coordinates.
-// Returns an Action if the click was consumed, nil otherwise.
-func (tr *TextReceive) HandleMouseClick(x, y int) Action {
-	hit := DialogButtonHitTest(tr.view(), 2, DialogContentWidth-2, x, y, boxContentOffset, 1)
-	switch hit {
-	case 0:
-		return ActionClose{}
-	case 1:
-		return tr.copyAndReturn()
+// Update forwards non-key messages to the huh form for internal state management.
+func (tr *TextReceive) Update(msg tea.Msg) (*TextReceive, tea.Cmd) {
+	model, cmd := tr.form.Update(msg)
+	if f, ok := model.(*huh.Form); ok {
+		tr.form = f
 	}
-	return nil
+	return tr, cmd
 }
 
 // Render implements Dialog.
@@ -133,14 +183,8 @@ func (tr *TextReceive) view() string {
 	// Text content via viewport (handles scrolling).
 	sb.WriteString(tr.viewport.View() + "\n\n")
 
-	// Buttons
-	closeBtn := Button{Label: "CLOSE", Active: tr.focusBtn == 0}
-	copyLabel := "COPY"
-	if tr.copied {
-		copyLabel = "COPIED!"
-	}
-	copyBtn := Button{Label: copyLabel, Active: tr.focusBtn == 1}
-	sb.WriteString(Buttons([]Button{closeBtn, copyBtn}, tr.theme.Buttons, DialogContentWidth-2))
+	// Action select via huh form.
+	sb.WriteString(tr.form.View())
 
 	return tr.theme.boxStyle(DialogContentWidth).Render(sb.String())
 }

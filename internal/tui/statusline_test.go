@@ -58,14 +58,14 @@ func TestStatusLine_SetRoomID(t *testing.T) {
 
 func TestStatusLine_SetEditMode(t *testing.T) {
 	s := NewStatusLine()
-	s.editBuffer = "leftover"
+	s.editInput.SetValue("leftover")
 
 	s.SetEditMode(true)
 	if !s.EditMode() {
 		t.Error("expected editMode true")
 	}
-	if s.editBuffer != "" {
-		t.Errorf("expected editBuffer cleared on enter, got %q", s.editBuffer)
+	if s.EditBuffer() != "" {
+		t.Errorf("expected editBuffer cleared on enter, got %q", s.EditBuffer())
 	}
 
 	s.SetEditMode(false)
@@ -205,7 +205,7 @@ func TestStatusLine_Render_InPublicRoom(t *testing.T) {
 func TestStatusLine_Render_EditMode(t *testing.T) {
 	s := NewStatusLine()
 	s.SetEditMode(true)
-	s.editBuffer = "new"
+	s.editInput.SetValue("new")
 
 	result := s.Render(80)
 	if !strings.Contains(result, "> new_") {
@@ -311,8 +311,8 @@ func TestStatusLine_HandleKeyPress_TypeCharacters(t *testing.T) {
 	s.HandleKeyPress(tea.KeyPressMsg{Code: 'h'})
 	s.HandleKeyPress(tea.KeyPressMsg{Code: 'i'})
 
-	if s.editBuffer != "hi" {
-		t.Errorf("expected editBuffer 'hi', got %q", s.editBuffer)
+	if s.EditBuffer() != "hi" {
+		t.Errorf("expected editBuffer 'hi', got %q", s.EditBuffer())
 	}
 	if !s.editMode {
 		t.Error("expected still in edit mode")
@@ -322,12 +322,12 @@ func TestStatusLine_HandleKeyPress_TypeCharacters(t *testing.T) {
 func TestStatusLine_HandleKeyPress_Backspace(t *testing.T) {
 	s := NewStatusLine()
 	s.SetEditMode(true)
-	s.editBuffer = "abc"
+	s.editInput.SetValue("abc")
 
 	s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyBackspace})
 
-	if s.editBuffer != "ab" {
-		t.Errorf("expected editBuffer 'ab', got %q", s.editBuffer)
+	if s.EditBuffer() != "ab" {
+		t.Errorf("expected editBuffer 'ab', got %q", s.EditBuffer())
 	}
 }
 
@@ -337,15 +337,15 @@ func TestStatusLine_HandleKeyPress_BackspaceEmpty(t *testing.T) {
 
 	s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyBackspace})
 
-	if s.editBuffer != "" {
-		t.Errorf("expected empty editBuffer, got %q", s.editBuffer)
+	if s.EditBuffer() != "" {
+		t.Errorf("expected empty editBuffer, got %q", s.EditBuffer())
 	}
 }
 
 func TestStatusLine_HandleKeyPress_Enter_ValidName(t *testing.T) {
 	s := NewStatusLine()
 	s.SetEditMode(true)
-	s.editBuffer = "NewName"
+	s.editInput.SetValue("NewName")
 
 	result, _ := s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
 
@@ -380,7 +380,7 @@ func TestStatusLine_HandleKeyPress_Enter_EmptyBuffer(t *testing.T) {
 func TestStatusLine_HandleKeyPress_Enter_WhitespaceOnly(t *testing.T) {
 	s := NewStatusLine()
 	s.SetEditMode(true)
-	s.editBuffer = "   "
+	s.editInput.SetValue("   ")
 
 	result, _ := s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
 
@@ -395,7 +395,7 @@ func TestStatusLine_HandleKeyPress_Enter_WhitespaceOnly(t *testing.T) {
 func TestStatusLine_HandleKeyPress_Escape(t *testing.T) {
 	s := NewStatusLine()
 	s.SetEditMode(true)
-	s.editBuffer = "partial"
+	s.editInput.SetValue("partial")
 
 	result, _ := s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyEsc})
 
@@ -405,8 +405,8 @@ func TestStatusLine_HandleKeyPress_Escape(t *testing.T) {
 	if s.editMode {
 		t.Error("expected edit mode to be false after escape")
 	}
-	if s.editBuffer != "" {
-		t.Errorf("expected editBuffer cleared, got %q", s.editBuffer)
+	if s.EditBuffer() != "" {
+		t.Errorf("expected editBuffer cleared, got %q", s.EditBuffer())
 	}
 }
 
@@ -416,8 +416,8 @@ func TestStatusLine_HandleKeyPress_FullEditCycle(t *testing.T) {
 
 	// Enter edit mode.
 	s.SetEditMode(true)
-	if s.editBuffer != "" {
-		t.Errorf("expected empty editBuffer after SetEditMode, got %q", s.editBuffer)
+	if s.EditBuffer() != "" {
+		t.Errorf("expected empty editBuffer after SetEditMode, got %q", s.EditBuffer())
 	}
 
 	// Type a new name.
@@ -425,8 +425,8 @@ func TestStatusLine_HandleKeyPress_FullEditCycle(t *testing.T) {
 		s.HandleKeyPress(tea.KeyPressMsg{Code: ch})
 	}
 
-	if s.editBuffer != "Bob" {
-		t.Errorf("expected editBuffer 'Bob', got %q", s.editBuffer)
+	if s.EditBuffer() != "Bob" {
+		t.Errorf("expected editBuffer 'Bob', got %q", s.EditBuffer())
 	}
 
 	// Submit.
@@ -457,12 +457,12 @@ func TestStatusLine_HandleKeyPress_BackspaceMultiByteRune(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := NewStatusLine()
 			s.SetEditMode(true)
-			s.editBuffer = tt.buffer
+			s.editInput.SetValue(tt.buffer)
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyBackspace})
 
-			if s.editBuffer != tt.want {
-				t.Errorf("expected editBuffer %q, got %q", tt.want, s.editBuffer)
+			if s.EditBuffer() != tt.want {
+				t.Errorf("expected editBuffer %q, got %q", tt.want, s.EditBuffer())
 			}
 		})
 	}
@@ -485,8 +485,8 @@ func TestStatusLine_HandleKeyPress_TypeMultiByteRune(t *testing.T) {
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
 
-			if s.editBuffer != tt.want {
-				t.Errorf("expected editBuffer %q, got %q", tt.want, s.editBuffer)
+			if s.EditBuffer() != tt.want {
+				t.Errorf("expected editBuffer %q, got %q", tt.want, s.EditBuffer())
 			}
 		})
 	}
@@ -515,8 +515,8 @@ func TestStatusLine_HandleKeyPress_RejectsControlCharacters(t *testing.T) {
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
 
-			if s.editBuffer != "" {
-				t.Errorf("expected empty editBuffer for %s input, got %q", tt.name, s.editBuffer)
+			if s.EditBuffer() != "" {
+				t.Errorf("expected empty editBuffer for %s input, got %q", tt.name, s.EditBuffer())
 			}
 		})
 	}
@@ -542,8 +542,8 @@ func TestStatusLine_HandleKeyPress_AcceptsPrintableCharacters(t *testing.T) {
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
 
-			if s.editBuffer != tt.want {
-				t.Errorf("expected editBuffer %q, got %q", tt.want, s.editBuffer)
+			if s.EditBuffer() != tt.want {
+				t.Errorf("expected editBuffer %q, got %q", tt.want, s.EditBuffer())
 			}
 		})
 	}

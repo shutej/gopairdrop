@@ -95,6 +95,7 @@ func TestDevicePairing_InitiateEnterProducesActionClose(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
 	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
 	dp.SetInitiated("123456", "secret")
+	dp.Init()
 
 	action, _ := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
@@ -146,10 +147,16 @@ func TestDevicePairing_JoinFormAbortProducesActionClose(t *testing.T) {
 func TestDevicePairing_FormSubmitCmdIsNil(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
 	if dp.form.SubmitCmd != nil {
-		t.Error("SubmitCmd should be nil to prevent bubbletea quit")
+		t.Error("join form SubmitCmd should be nil to prevent bubbletea quit")
 	}
 	if dp.form.CancelCmd != nil {
-		t.Error("CancelCmd should be nil to prevent bubbletea quit")
+		t.Error("join form CancelCmd should be nil to prevent bubbletea quit")
+	}
+	if dp.initiateForm.SubmitCmd != nil {
+		t.Error("initiate form SubmitCmd should be nil to prevent bubbletea quit")
+	}
+	if dp.initiateForm.CancelCmd != nil {
+		t.Error("initiate form CancelCmd should be nil to prevent bubbletea quit")
 	}
 }
 
@@ -157,13 +164,14 @@ func TestDevicePairing_RenderInitiate(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
 	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
 	dp.SetInitiated("123456", "secret")
+	dp.Init()
 
 	view := dp.Render(80, 24)
 	if !strings.Contains(view, "1 2 3 4 5 6") {
 		t.Error("view should contain spaced pair key")
 	}
-	if !strings.Contains(view, "CANCEL") {
-		t.Error("view should contain CANCEL button")
+	if !strings.Contains(view, "Cancel") {
+		t.Error("view should contain Cancel option")
 	}
 	if !strings.Contains(view, "Pair Device") {
 		t.Error("view should contain title")
@@ -214,13 +222,14 @@ func TestDevicePairing_RenderJoinError(t *testing.T) {
 	}
 }
 
-func TestDevicePairing_InitReturnsNilForInitiateMode(t *testing.T) {
+func TestDevicePairing_InitReturnsCmdForInitiateMode(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
 	dp.mode = PairModeInitiate
 
 	cmd := dp.Init()
-	if cmd != nil {
-		t.Error("expected nil cmd for initiate mode Init()")
+	// huh forms return an init command for setting up field focus.
+	if cmd == nil {
+		t.Error("expected non-nil cmd for initiate mode Init()")
 	}
 }
 

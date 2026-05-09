@@ -6,6 +6,14 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+// DialogContentWidth is the standard content width for dialog boxes
+// (transfer request, transfer complete, transfer progress, text receive).
+const DialogContentWidth = 44
+
+// DialogContentWidthWide is the wider content width used by dialogs that
+// need more horizontal space (public room, text send).
+const DialogContentWidthWide = 50
+
 // Theme centralizes all color and style definitions for the PairDrop TUI.
 // Components read colors from this struct rather than defining literals inline.
 // Pass a custom Theme to override the default dark palette.
@@ -22,10 +30,8 @@ type Theme struct {
 	Text color.Color // Primary foreground (bright)
 	Dim  color.Color // Muted/secondary text
 
-	// Border and button colors.
-	Border           color.Color // Box/input borders
-	ButtonFg         color.Color // Inactive button foreground
-	ButtonDisabledFg color.Color // Disabled button foreground
+	// Border color.
+	Border color.Color // Box/input borders
 
 	// QR code rendering characters consumed by qrterminal. Built via lipgloss
 	// so they adapt to terminal capabilities. Kept in the theme so the choice
@@ -37,7 +43,6 @@ type Theme struct {
 	TitleStyle lipgloss.Style
 	ErrorStyle lipgloss.Style
 	DimStyle   lipgloss.Style
-	Buttons    ButtonStyle
 }
 
 // DefaultTheme returns the standard PairDrop dark theme.
@@ -56,8 +61,6 @@ func DefaultTheme() Theme {
 	t.Dim = lipgloss.Color("8")   // Gray
 
 	t.Border = lipgloss.Color("236") // Dark gray
-	t.ButtonFg = lipgloss.Color("250")
-	t.ButtonDisabledFg = lipgloss.Color("238")
 
 	// QR code characters: inverted so QR modules (black) render as white
 	// background for high contrast against typical dark terminal backgrounds.
@@ -68,32 +71,6 @@ func DefaultTheme() Theme {
 	t.TitleStyle = lipgloss.NewStyle().Bold(true)
 	t.ErrorStyle = lipgloss.NewStyle().Foreground(t.Error)
 	t.DimStyle = lipgloss.NewStyle().Foreground(t.Dim)
-	t.Buttons = ButtonStyle{
-		ActiveStyle: lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(t.Border).
-			Background(t.Primary).
-			Foreground(t.Text).
-			Padding(0, 2).
-			Align(lipgloss.Center).
-			AlignVertical(lipgloss.Center),
-		InactiveStyle: lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(t.Border).
-			Background(t.Border).
-			Foreground(t.ButtonFg).
-			Padding(0, 2).
-			Align(lipgloss.Center).
-			AlignVertical(lipgloss.Center),
-		DisabledStyle: lipgloss.NewStyle().
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(t.Border).
-			Background(t.Border).
-			Foreground(t.ButtonDisabledFg).
-			Padding(0, 2).
-			Align(lipgloss.Center).
-			AlignVertical(lipgloss.Center),
-	}
 
 	return t
 }

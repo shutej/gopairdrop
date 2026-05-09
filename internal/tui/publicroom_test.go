@@ -15,8 +15,8 @@ func TestNewPublicRoom(t *testing.T) {
 	if pr.inRoom {
 		t.Error("new PublicRoom should not be in a room")
 	}
-	if pr.joinDisabled {
-		t.Error("new PublicRoom should have join enabled")
+	if pr.form == nil {
+		t.Error("new PublicRoom should have a form")
 	}
 }
 
@@ -33,9 +33,6 @@ func TestPublicRoomSetRoomCode(t *testing.T) {
 	}
 	if pr.qrString == "" {
 		t.Error("qrString should not be empty after SetRoomCode")
-	}
-	if !pr.joinDisabled {
-		t.Error("join should be disabled when in room")
 	}
 }
 
@@ -68,14 +65,14 @@ func TestPublicRoomViewInRoom(t *testing.T) {
 	if !strings.Contains(view, "Input this room ID") {
 		t.Error("view should contain invite text")
 	}
-	if !strings.Contains(view, "CLOSE") {
-		t.Error("view should contain CLOSE button")
+	if !strings.Contains(view, "Close") {
+		t.Error("view should contain Close option")
 	}
-	if !strings.Contains(view, "LEAVE") {
-		t.Error("view should contain LEAVE button")
+	if !strings.Contains(view, "Leave") {
+		t.Error("view should contain Leave option")
 	}
-	if !strings.Contains(view, "JOIN") {
-		t.Error("view should contain JOIN button")
+	if !strings.Contains(view, "Join") {
+		t.Error("view should contain Join option")
 	}
 	if !strings.Contains(view, "OR") {
 		t.Error("view should contain OR divider")
@@ -95,66 +92,16 @@ func TestPublicRoomViewJoinMode(t *testing.T) {
 	if !strings.Contains(view, "Enter room ID") {
 		t.Error("view should contain join hint")
 	}
-	if !strings.Contains(view, "CLOSE") {
-		t.Error("view should contain CLOSE button")
-	}
-}
-
-func TestPublicRoomHandleMsgTab(t *testing.T) {
-	pr := NewPublicRoom(DefaultTheme())
-	pr.SetRoomCode("ABC12")
-	pr.width = 80
-	pr.height = 24
-
-	if pr.focusedBtn != 0 {
-		t.Errorf("initial focusedBtn should be 0, got %d", pr.focusedBtn)
-	}
-
-	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
-	if pr.focusedBtn != 1 {
-		t.Errorf("after tab, focusedBtn should be 1, got %d", pr.focusedBtn)
-	}
-
-	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
-	if pr.focusedBtn != 2 {
-		t.Errorf("after tab, focusedBtn should be 2, got %d", pr.focusedBtn)
-	}
-
-	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyTab})
-	if pr.focusedBtn != 0 {
-		t.Errorf("after tab wrap, focusedBtn should be 0, got %d", pr.focusedBtn)
-	}
-}
-
-func TestPublicRoomHandleMsgShiftTab(t *testing.T) {
-	pr := NewPublicRoom(DefaultTheme())
-	pr.SetRoomCode("ABC12")
-	pr.width = 80
-	pr.height = 24
-
-	pr.focusedBtn = 2
-
-	pr.HandleMsg(tea.KeyPressMsg{Text: "shift+tab"})
-	if pr.focusedBtn != 1 {
-		t.Errorf("after shift+tab, focusedBtn should be 1, got %d", pr.focusedBtn)
-	}
-
-	pr.HandleMsg(tea.KeyPressMsg{Text: "shift+tab"})
-	if pr.focusedBtn != 0 {
-		t.Errorf("after shift+tab, focusedBtn should be 0, got %d", pr.focusedBtn)
-	}
-
-	pr.HandleMsg(tea.KeyPressMsg{Text: "shift+tab"})
-	if pr.focusedBtn != 2 {
-		t.Errorf("after shift+tab wrap, focusedBtn should be 2, got %d", pr.focusedBtn)
+	if !strings.Contains(view, "Close") {
+		t.Error("view should contain Close option")
 	}
 }
 
 func TestPublicRoomHandleMsgEnterClose(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
-	pr.focusedBtn = 0 // CLOSE
 
+	// Default form selection is Close, Enter should close.
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
@@ -164,8 +111,9 @@ func TestPublicRoomHandleMsgEnterClose(t *testing.T) {
 func TestPublicRoomHandleMsgEnterLeave(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
-	pr.focusedBtn = 1 // LEAVE
 
+	// Navigate down to Leave option using 'j', then Enter.
+	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionLeaveRoom); !ok {
 		t.Errorf("expected ActionLeaveRoom, got %T", action)
@@ -182,10 +130,6 @@ func TestPublicRoomJoinModeTyping(t *testing.T) {
 		pr.HandleMsg(tea.KeyPressMsg{Text: string(ch)})
 	}
 
-	if pr.joinDisabled {
-		t.Error("join should be enabled when all 5 chars entered")
-	}
-
 	if pr.getCode() != "ABC12" {
 		t.Errorf("getCode should be ABC12, got %s", pr.getCode())
 	}
@@ -199,7 +143,9 @@ func TestPublicRoomJoinModeJoin(t *testing.T) {
 		pr.HandleMsg(tea.KeyPressMsg{Text: string(ch)})
 	}
 
-	pr.focusedBtn = 2
+	// Navigate to Join option (down twice from Close), then Enter.
+	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
+	pr.HandleMsg(tea.KeyPressMsg{Code: 'j'})
 	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	joinAction, ok := action.(ActionJoinRoom)
 	if !ok {
@@ -218,46 +164,20 @@ func TestPublicRoomJoinModeBackspace(t *testing.T) {
 		pr.HandleMsg(tea.KeyPressMsg{Text: string(ch)})
 	}
 
-	// First backspace clears current input value but stays on same input.
+	if pr.getCode() != "ABC12" {
+		t.Fatalf("expected ABC12 before backspace, got %s", pr.getCode())
+	}
+
+	// Backspace removes last character.
 	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if pr.focusedInput != 4 {
-		t.Errorf("after first backspace, focusedInput should be 4, got %d", pr.focusedInput)
-	}
-	if pr.inputs[4].Value() != "" {
-		t.Errorf("after first backspace, input 4 should be empty, got %q", pr.inputs[4].Value())
+	if pr.getCode() != "ABC1" {
+		t.Errorf("after backspace, expected ABC1, got %s", pr.getCode())
 	}
 
-	// Second backspace on empty input moves focus back and clears previous.
+	// Another backspace.
 	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyBackspace})
-	if pr.focusedInput != 3 {
-		t.Errorf("after second backspace, focusedInput should be 3, got %d", pr.focusedInput)
-	}
-	if pr.inputs[3].Value() != "" {
-		t.Errorf("after second backspace, input 3 should be empty, got %q", pr.inputs[3].Value())
-	}
-}
-
-func TestPublicRoomButtons(t *testing.T) {
-	style := NewButtonStyle()
-
-	btns := []Button{
-		{Label: "CLOSE", Active: true},
-		{Label: "LEAVE", Active: false},
-		{Label: "JOIN", Active: false, Disabled: true},
-	}
-
-	output := Buttons(btns, style, 50)
-	if output == "" {
-		t.Error("Buttons should render output")
-	}
-	if !strings.Contains(output, "CLOSE") {
-		t.Error("output should contain CLOSE")
-	}
-	if !strings.Contains(output, "LEAVE") {
-		t.Error("output should contain LEAVE")
-	}
-	if !strings.Contains(output, "JOIN") {
-		t.Error("output should contain JOIN")
+	if pr.getCode() != "ABC" {
+		t.Errorf("after second backspace, expected ABC, got %s", pr.getCode())
 	}
 }
 
@@ -318,7 +238,7 @@ func TestPublicRoomAppCloseAction(t *testing.T) {
 		t.Fatal("popover should be visible")
 	}
 
-	// Press enter with CLOSE button focused (default focusedBtn=0)
+	// Enter with default Close selection should close.
 	model, _ := app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	app = model.(*App)
 
@@ -337,8 +257,8 @@ func TestPublicRoomAppLeaveAction(t *testing.T) {
 		leaveRoomCalled = true
 	}
 
-	// Tab to LEAVE button, then enter
-	model, _ := app.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	// Navigate to Leave (j once), then enter.
+	model, _ := app.Update(tea.KeyPressMsg{Code: 'j'})
 	app = model.(*App)
 	model, _ = app.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	app = model.(*App)

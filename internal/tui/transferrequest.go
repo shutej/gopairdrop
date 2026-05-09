@@ -135,19 +135,6 @@ func (tr *TransferRequest) Update(msg tea.Msg) (*TransferRequest, tea.Cmd) {
 	return tr, cmd
 }
 
-// HandleMouseClick handles a mouse click at component-relative coordinates.
-// Returns an Action if the click was consumed, nil otherwise.
-func (tr *TransferRequest) HandleMouseClick(x, y int) Action {
-	hit := DialogButtonHitTest(tr.view(), 2, DialogContentWidth-2, x, y, boxContentOffset, 1)
-	switch hit {
-	case 0:
-		return ActionAcceptTransfer{}
-	case 1:
-		return ActionRejectTransfer{}
-	}
-	return nil
-}
-
 // Render implements Dialog.
 func (tr *TransferRequest) Render(width, height int) string {
 	tr.width = width

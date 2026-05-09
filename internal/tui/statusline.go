@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 )
 
@@ -32,14 +33,18 @@ type StatusLine struct {
 	discovery      DiscoveryState
 	publicRoomCode string
 	editMode       bool
-	editBuffer     string
+	editInput      textinput.Model
 }
 
 // NewStatusLine creates a new StatusLine.
 func NewStatusLine() *StatusLine {
+	ti := textinput.New()
+	ti.Prompt = ""
+	ti.CharLimit = 50
 	return &StatusLine{
 		connection: StatusDisconnected,
 		discovery:  DiscoveryNone,
+		editInput:  ti,
 	}
 }
 
@@ -63,7 +68,10 @@ func (s *StatusLine) SetRoomID(id string) {
 func (s *StatusLine) SetEditMode(editing bool) {
 	s.editMode = editing
 	if editing {
-		s.editBuffer = ""
+		s.editInput.SetValue("")
+		s.editInput.Focus()
+	} else {
+		s.editInput.Blur()
 	}
 }
 
@@ -104,13 +112,13 @@ func (s *StatusLine) EditMode() bool {
 
 // EditBuffer returns the current edit buffer contents.
 func (s *StatusLine) EditBuffer() string {
-	return s.editBuffer
+	return s.editInput.Value()
 }
 
 // SubmittedName returns the trimmed name from the edit buffer.
 // Should be called after HandleKeyPress returns StatusLineNameSubmitted.
 func (s *StatusLine) SubmittedName() string {
-	return strings.TrimSpace(s.editBuffer)
+	return strings.TrimSpace(s.editInput.Value())
 }
 
 // HandleKeyPress processes a key event when the status line has focus or
@@ -123,28 +131,35 @@ func (s *StatusLine) HandleKeyPress(msg tea.KeyPressMsg) (StatusLineResult, tea.
 	switch msg.String() {
 	case "enter":
 		s.editMode = false
+		s.editInput.Blur()
 		return StatusLineNameSubmitted, nil
 
 	case "esc":
 		s.editMode = false
-		s.editBuffer = ""
+		s.editInput.SetValue("")
+		s.editInput.Blur()
 		return StatusLineEditCanceled, nil
 
-	case "backspace":
-		if len(s.editBuffer) > 0 {
-			_, size := utf8.DecodeLastRuneInString(s.editBuffer)
-			s.editBuffer = s.editBuffer[:len(s.editBuffer)-size]
-		}
-		return StatusLineNoAction, nil
-
 	default:
-		if text := msg.String(); utf8.RuneCountInString(text) == 1 {
-			r, _ := utf8.DecodeRuneInString(text)
+		// For printable character keys without Text set, populate it so
+		// textinput.Update can insert them.
+		if msg.Text == "" && msg.Code > 0 {
+			r := rune(msg.Code)
 			if unicode.IsPrint(r) {
-				s.editBuffer += text
+				msg.Text = string(r)
 			}
 		}
-		return StatusLineNoAction, nil
+		// Filter non-printable characters before passing to textinput,
+		// which would otherwise let through zero-width chars and convert
+		// tabs/newlines to spaces.
+		if text := msg.Text; text != "" {
+			if r, _ := utf8.DecodeRuneInString(text); !unicode.IsPrint(r) {
+				return StatusLineNoAction, nil
+			}
+		}
+		m, cmd := s.editInput.Update(msg)
+		s.editInput = m
+		return StatusLineNoAction, cmd
 	}
 }
 
@@ -180,7 +195,7 @@ func (s *StatusLine) Render(width int) string {
 	}
 
 	if s.editMode {
-		rightText = fmt.Sprintf("> %s_", s.editBuffer)
+		rightText = fmt.Sprintf("> %s_", s.editInput.Value())
 	}
 
 	const sep = "  " // separator between sections

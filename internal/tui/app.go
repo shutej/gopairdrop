@@ -579,11 +579,7 @@ func (a *App) handleMouse(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 		}
 
 	case StateTransferRequest:
-		if a.transferRequest != nil {
-			if action := a.transferRequest.HandleMouseClick(compX, compY); action != nil {
-				return a.handleTransferRequestAction(action)
-			}
-		}
+		// huh.Form handles interaction via keyboard.
 
 	case StateTransferComplete:
 		// TransferComplete uses huh.Form which handles mouse internally.
@@ -592,11 +588,7 @@ func (a *App) handleMouse(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 		// huh form handles mouse events internally.
 
 	case StateTextReceive:
-		if a.textReceive != nil {
-			if action := a.textReceive.HandleMouseClick(compX, compY); action != nil {
-				return a.handleTextReceiveAction(action)
-			}
-		}
+		// TextReceive uses huh.Form which handles interaction via keyboard.
 
 	case StatePairing:
 		// huh form handles mouse events internally.

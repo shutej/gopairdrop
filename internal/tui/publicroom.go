@@ -7,8 +7,16 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	qrterminal "github.com/mdp/qrterminal/v3"
+)
+
+const (
+	prActionClose  = "close"
+	prActionCreate = "create"
+	prActionLeave  = "leave"
+	prActionJoin   = "join"
 )
 
 // PublicRoomMsg is a message type for public room events.
@@ -46,17 +54,16 @@ type RoomIDInvalidMsg struct {
 //   - QR code with room URL at the top
 //   - Room code displayed as spaced characters
 //   - "OR" divider
-//   - 5-character input boxes
-//   - CLOSE / LEAVE / JOIN buttons
+//   - 5-character input boxes (visual rendering from single textinput)
+//   - Action select (Close / Create|Leave / Join)
 type PublicRoom struct {
 	theme    Theme
 	roomCode string
 	qrString string
 
-	inputs [5]textinput.Model
-
-	focusedInput int
-	focusedBtn   int // 0=close, 1=leave, 2=join
+	codeInput textinput.Model
+	form      *huh.Form
+	action    string
 
 	width  int
 	height int
@@ -65,9 +72,6 @@ type PublicRoom struct {
 	// When true, QR is shown and JOIN is disabled.
 	// When false, QR is hidden and JOIN is enabled (waiting for user to type).
 	inRoom bool
-
-	// joinDisabled when JOIN button should be disabled.
-	joinDisabled bool
 
 	// RoomURL is a function that returns the full public room URL for a given
 	// room code, suitable for embedding in a QR code. This is injected to
@@ -82,29 +86,64 @@ func NewPublicRoom(theme Theme) *PublicRoom {
 		inRoom: false,
 	}
 
-	pr.initInputs()
+	pr.initInput()
+	pr.buildJoinForm()
 	return pr
 }
 
-// initInputs sets up the 5 character input boxes.
-func (pr *PublicRoom) initInputs() {
-	for i := range pr.inputs {
-		m := textinput.New()
-		m.CharLimit = 1
-		m.SetWidth(4)
-		m.Placeholder = ""
-		m.Prompt = ""
+// initInput sets up the single room code text input.
+func (pr *PublicRoom) initInput() {
+	m := textinput.New()
+	m.CharLimit = 5
+	m.SetWidth(10)
+	m.Placeholder = ""
+	m.Prompt = ""
 
-		styles := textinput.DefaultDarkStyles()
-		styles.Cursor.Color = pr.theme.Text
-		styles.Cursor.Shape = tea.CursorBlock
-		styles.Cursor.Blink = true
-		styles.Focused.Text = styles.Focused.Text.Foreground(pr.theme.Text)
-		styles.Blurred.Placeholder = styles.Blurred.Placeholder.Foreground(pr.theme.Border)
-		m.SetStyles(styles)
+	styles := textinput.DefaultDarkStyles()
+	styles.Cursor.Color = pr.theme.Text
+	styles.Cursor.Shape = tea.CursorBlock
+	styles.Cursor.Blink = true
+	styles.Focused.Text = styles.Focused.Text.Foreground(pr.theme.Text)
+	styles.Blurred.Placeholder = styles.Blurred.Placeholder.Foreground(pr.theme.Border)
+	m.SetStyles(styles)
 
-		pr.inputs[i] = m
-	}
+	pr.codeInput = m
+}
+
+func (pr *PublicRoom) buildJoinForm() {
+	pr.action = prActionClose
+	pr.form = huh.NewForm(
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Options(
+					huh.NewOption("Close", prActionClose),
+					huh.NewOption("Create", prActionCreate),
+					huh.NewOption("Join", prActionJoin),
+				).
+				Value(&pr.action),
+		),
+	).WithShowHelp(false)
+	pr.form.SubmitCmd = nil
+	pr.form.CancelCmd = nil
+	pr.form.Init()
+}
+
+func (pr *PublicRoom) buildInRoomForm() {
+	pr.action = prActionClose
+	pr.form = huh.NewForm(
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Options(
+					huh.NewOption("Close", prActionClose),
+					huh.NewOption("Leave", prActionLeave),
+					huh.NewOption("Join", prActionJoin),
+				).
+				Value(&pr.action),
+		),
+	).WithShowHelp(false)
+	pr.form.SubmitCmd = nil
+	pr.form.CancelCmd = nil
+	pr.form.Init()
 }
 
 // Init implements tea.Model.
@@ -112,50 +151,20 @@ func (pr *PublicRoom) Init() tea.Cmd {
 	return nil
 }
 
-// advanceInput moves focus to the next input box and returns the Focus command.
-func (pr *PublicRoom) advanceInput() tea.Cmd {
-	// Blur current
-	pr.inputs[pr.focusedInput].Blur()
-
-	// Move to next
-	pr.focusedInput++
-	if pr.focusedInput >= 5 {
-		pr.focusedInput = 4
-	}
-
-	// Focus new
-	cmd := pr.inputs[pr.focusedInput].Focus()
-
-	// Check if all filled
-	allFilled := true
-	for i := 0; i < 5; i++ {
-		if pr.inputs[i].Value() == "" {
-			allFilled = false
-			break
-		}
-	}
-	pr.joinDisabled = !allFilled
-
-	return cmd
-}
-
-// getCode returns the 5-character room code.
+// getCode returns the room code from the text input.
 func (pr *PublicRoom) getCode() string {
-	var sb strings.Builder
-	for i := 0; i < 5; i++ {
-		sb.WriteString(pr.inputs[i].Value())
-	}
-	return sb.String()
+	return pr.codeInput.Value()
 }
 
 // SetRoomCode is called when the server creates or joins a room.
 func (pr *PublicRoom) SetRoomCode(code string) tea.Cmd {
 	pr.roomCode = code
 	pr.inRoom = true
-	pr.joinDisabled = true
-	cmd := pr.clearInputs()
+	pr.codeInput.SetValue("")
+	pr.codeInput.Blur()
+	pr.buildInRoomForm()
 	pr.generateQR()
-	return cmd
+	return nil
 }
 
 // SetJoinMode prepares the component for user to type a room code.
@@ -163,18 +172,9 @@ func (pr *PublicRoom) SetJoinMode() tea.Cmd {
 	pr.inRoom = false
 	pr.roomCode = ""
 	pr.qrString = ""
-	pr.joinDisabled = true
-	pr.focusedInput = 0
-	return pr.clearInputs()
-}
-
-// clearInputs resets all input boxes and returns the Focus command.
-func (pr *PublicRoom) clearInputs() tea.Cmd {
-	for i := range pr.inputs {
-		pr.inputs[i].SetValue("")
-		pr.inputs[i].Blur()
-	}
-	return pr.inputs[0].Focus()
+	pr.codeInput.SetValue("")
+	pr.buildJoinForm()
+	return pr.codeInput.Focus()
 }
 
 // generateQR generates the QR code string for the current room code.
@@ -275,9 +275,9 @@ func (pr *PublicRoom) viewInRoom() string {
 		Render(joinHint))
 	sb.WriteString("\n\n")
 
-	// Buttons
+	// Action select
 	sb.WriteString(padding)
-	sb.WriteString(pr.renderButtons())
+	sb.WriteString(pr.form.View())
 
 	return sb.String()
 }
@@ -313,9 +313,9 @@ func (pr *PublicRoom) viewJoinMode() string {
 		Render(hint))
 	sb.WriteString("\n\n")
 
-	// Buttons
+	// Action select
 	sb.WriteString(padding)
-	sb.WriteString(pr.renderButtons())
+	sb.WriteString(pr.form.View())
 
 	return sb.String()
 }
@@ -331,48 +331,27 @@ func (pr *PublicRoom) renderDivider(width int) string {
 	return style.Render(divStyle.Render(fmt.Sprintf("───────────────┐\n               └── OR ──┐\n                        │")))
 }
 
-// renderInputBoxes renders the 5 character input boxes.
+// renderInputBoxes renders the 5 character input boxes from the single textinput value.
 func (pr *PublicRoom) renderInputBoxes() string {
+	val := pr.codeInput.Value()
 	var sb strings.Builder
 	for i := 0; i < 5; i++ {
 		if i > 0 {
 			sb.WriteString(" ")
 		}
-		// Render each input as a bordered box
-		val := pr.inputs[i].Value()
-		if val == "" {
-			val = " "
+		ch := " "
+		if i < len(val) {
+			ch = string(val[i])
 		}
 		box := lipgloss.NewStyle().
 			Width(4).
 			Align(lipgloss.Center).
 			BorderStyle(lipgloss.RoundedBorder()).
 			BorderForeground(pr.theme.Border).
-			Render(val)
+			Render(ch)
 		sb.WriteString(box)
 	}
 	return sb.String()
-}
-
-// HandleMouseClick handles a mouse click at component-relative coordinates.
-// Returns an Action if the click was consumed, nil otherwise.
-func (pr *PublicRoom) HandleMouseClick(x, y int) Action {
-	hit := DialogButtonHitTest(pr.View(), 3, DialogContentWidthWide, x, y, 0, 0)
-	switch hit {
-	case 0: // CLOSE
-		return ActionClose{}
-	case 1: // LEAVE or CREATE
-		if pr.inRoom {
-			return ActionLeaveRoom{}
-		}
-		return ActionCreateRoom{}
-	case 2: // JOIN
-		if !pr.joinDisabled {
-			return ActionJoinRoom{RoomCode: pr.getCode()}
-		}
-		return nil
-	}
-	return nil
 }
 
 // PublicRoomDialogID is the unique identifier for PublicRoom dialogs in the
@@ -386,8 +365,8 @@ func (pr *PublicRoom) ID() string {
 
 // HandleMsg implements Dialog. It processes a tea.Msg and returns an Action
 // plus an optional tea.Cmd (e.g. cursor blink from Focus).
-// Esc returns ActionClose. Button activations return ActionClose,
-// ActionLeaveRoom, or ActionJoinRoom.
+// Esc returns ActionClose. Form submissions return ActionClose,
+// ActionLeaveRoom, ActionCreateRoom, or ActionJoinRoom.
 func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
@@ -398,85 +377,79 @@ func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 		if msg.String() == "esc" {
 			return ActionClose{}, nil
 		}
-		return pr.handleKeyMsg(msg)
-	}
-	return nil, nil
-}
 
-// handleKeyMsg processes keyboard input and returns Actions.
-func (pr *PublicRoom) handleKeyMsg(msg tea.KeyPressMsg) (Action, tea.Cmd) {
-	if pr.inRoom {
-		return pr.handleRoomKeys(msg), nil
-	}
-	return pr.handleJoinKeys(msg)
-}
-
-func (pr *PublicRoom) handleRoomKeys(msg tea.KeyPressMsg) Action {
-	switch msg.String() {
-	case "tab":
-		pr.focusedBtn = (pr.focusedBtn + 1) % 3
-	case "shift+tab":
-		pr.focusedBtn = (pr.focusedBtn + 2) % 3
-	case "enter":
-		switch pr.focusedBtn {
-		case 0:
-			return ActionClose{}
-		case 1:
-			return ActionLeaveRoom{}
-		case 2:
-			if !pr.joinDisabled {
-				return ActionJoinRoom{RoomCode: pr.getCode()}
+		// In join mode: route typed characters to the code input.
+		if !pr.inRoom {
+			key := msg.Key()
+			if key.Text != "" {
+				if len(pr.codeInput.Value()) < 5 {
+					pr.codeInput.SetValue(pr.codeInput.Value() + key.Text)
+				}
+				return nil, nil
+			}
+			if msg.String() == "backspace" {
+				val := pr.codeInput.Value()
+				if len(val) > 0 {
+					pr.codeInput.SetValue(val[:len(val)-1])
+				}
+				return nil, nil
 			}
 		}
 	}
-	return nil
+
+	// Delegate to huh form for action selection.
+	return pr.handleFormMsg(msg)
 }
 
-func (pr *PublicRoom) handleJoinKeys(msg tea.KeyPressMsg) (Action, tea.Cmd) {
-	switch msg.String() {
-	case "tab":
-		pr.focusedBtn = (pr.focusedBtn + 1) % 3
-	case "shift+tab":
-		pr.focusedBtn = (pr.focusedBtn + 2) % 3
-	case "enter":
-		switch pr.focusedBtn {
-		case 0:
-			return ActionClose{}, nil
-		case 1:
-			return ActionCreateRoom{}, nil
-		case 2:
-			if !pr.joinDisabled {
-				return ActionJoinRoom{RoomCode: pr.getCode()}, nil
-			}
-		}
-		return nil, nil
+func (pr *PublicRoom) handleFormMsg(msg tea.Msg) (Action, tea.Cmd) {
+	model, cmd := pr.form.Update(msg)
+	if f, ok := model.(*huh.Form); ok {
+		pr.form = f
 	}
 
-	// Character input for the focused textinput.
-	key := msg.Key()
-	if key.Text != "" {
-		pr.inputs[pr.focusedInput].SetValue(key.Text)
-		cmd := pr.advanceInput()
-		return nil, cmd
+	for cmd != nil && pr.form.State != huh.StateCompleted && pr.form.State != huh.StateAborted {
+		next := cmd()
+		if next == nil {
+			break
+		}
+		model, cmd = pr.form.Update(next)
+		if f, ok := model.(*huh.Form); ok {
+			pr.form = f
+		}
 	}
 
-	// Backspace: clear current input value, then move focus back.
-	if msg.String() == "backspace" {
-		if pr.inputs[pr.focusedInput].Value() != "" {
-			pr.inputs[pr.focusedInput].SetValue("")
-			pr.joinDisabled = true
-		} else if pr.focusedInput > 0 {
-			pr.inputs[pr.focusedInput].Blur()
-			pr.focusedInput--
-			pr.inputs[pr.focusedInput].SetValue("")
-			cmd := pr.inputs[pr.focusedInput].Focus()
-			pr.joinDisabled = true
-			return nil, cmd
-		}
-		return nil, nil
+	if pr.form.State == huh.StateCompleted {
+		return pr.resolveAction(), nil
+	}
+	if pr.form.State == huh.StateAborted {
+		return ActionClose{}, nil
 	}
 
 	return nil, nil
+}
+
+// resolveAction maps the selected action to an Action type.
+func (pr *PublicRoom) resolveAction() Action {
+	switch pr.action {
+	case prActionLeave:
+		return ActionLeaveRoom{}
+	case prActionCreate:
+		return ActionCreateRoom{}
+	case prActionJoin:
+		code := pr.getCode()
+		if len(code) == 5 {
+			return ActionJoinRoom{RoomCode: code}
+		}
+		// Not enough chars, rebuild form and stay open.
+		if pr.inRoom {
+			pr.buildInRoomForm()
+		} else {
+			pr.buildJoinForm()
+		}
+		return nil
+	default:
+		return ActionClose{}
+	}
 }
 
 // Render implements Dialog. It renders the public room content for the given
@@ -485,27 +458,4 @@ func (pr *PublicRoom) Render(width, height int) string {
 	pr.width = width
 	pr.height = height
 	return pr.theme.boxStyle(DialogContentWidthWide).Render(pr.View())
-}
-
-// renderButtons renders the button row.
-// When in a room: CLOSE / LEAVE / JOIN
-// When not in a room: CLOSE / CREATE / JOIN
-func (pr *PublicRoom) renderButtons() string {
-	closeBtn := Button{Label: "CLOSE", Active: pr.focusedBtn == 0}
-
-	var middleBtn Button
-	if pr.inRoom {
-		middleBtn = Button{Label: "LEAVE", Active: pr.focusedBtn == 1}
-	} else {
-		middleBtn = Button{Label: "CREATE", Active: pr.focusedBtn == 1}
-	}
-
-	joinBtn := Button{
-		Label:    "JOIN",
-		Active:   pr.focusedBtn == 2,
-		Disabled: pr.joinDisabled,
-	}
-
-	buttons := []Button{closeBtn, middleBtn, joinBtn}
-	return Buttons(buttons, pr.theme.Buttons, DialogContentWidthWide)
 }

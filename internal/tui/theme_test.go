@@ -50,29 +50,6 @@ func TestDefaultTheme_SemanticColorsAreDistinct(t *testing.T) {
 	}
 }
 
-func TestDefaultTheme_ButtonStylesAreSet(t *testing.T) {
-	theme := DefaultTheme()
-
-	// Verify all three button styles render without panic.
-	btn := Button{Label: "Test", Active: true}
-	got := btn.Render(theme.Buttons, 10)
-	if got == "" {
-		t.Error("ActiveStyle button rendered empty")
-	}
-
-	btn.Active = false
-	got = btn.Render(theme.Buttons, 10)
-	if got == "" {
-		t.Error("InactiveStyle button rendered empty")
-	}
-
-	btn.Disabled = true
-	got = btn.Render(theme.Buttons, 10)
-	if got == "" {
-		t.Error("DisabledStyle button rendered empty")
-	}
-}
-
 func TestDefaultTheme_QRCharsAreSet(t *testing.T) {
 	theme := DefaultTheme()
 
