@@ -116,7 +116,7 @@ func NewApp() *App {
 		viewport:         vp,
 		connectionStatus: StatusDisconnected,
 		state:            StatePeerList,
-		statusLine:       NewStatusLine(),
+		statusLine:       NewStatusLine(theme),
 		theme:            theme,
 		focus:            FocusPeerList,
 		toast:            toast,
@@ -613,12 +613,13 @@ func (a *App) handleMouse(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 // handleMousePeerList handles mouse clicks in the peer list state.
 func (a *App) handleMousePeerList(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 	// Peer list is rendered inside viewPeerList which has:
-	// Row 0: status line
-	// Row 1: box top border (╭─...─╮)
-	// Row 2: title "Discovered Peers" (inside box, after top border + padding)
-	// Row 3: blank line
-	// Row 4+: peer entries
-	const peerStartRow = 4
+	// Row 0: identity line (display name + device name)
+	// Row 1: discovery status line
+	// Row 2: box top border (╭─...─╮)
+	// Row 3: title "Discovered Peers" (inside box, after top border + padding)
+	// Row 4: blank line
+	// Row 5+: peer entries
+	const peerStartRow = 5
 	a.peerList.HandleMouseClick(msg.Y - peerStartRow)
 
 	return a, nil
@@ -1202,7 +1203,7 @@ func (a *App) View() tea.View {
 	return v
 }
 
-// viewStatusLine renders the single-line status bar via the StatusLine component.
+// viewStatusLine renders the two-line identity and discovery status via the StatusLine component.
 func (a *App) viewStatusLine() string {
 	return a.statusLine.Render(a.width)
 }

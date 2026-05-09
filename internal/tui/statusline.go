@@ -8,6 +8,7 @@ import (
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // StatusLineResult is returned by HandleKeyPress to communicate actions
@@ -23,7 +24,8 @@ const (
 	StatusLineEditCanceled
 )
 
-// StatusLine is an imperative component that renders the single-line status bar.
+// StatusLine is an imperative component that renders the two-line identity
+// and discovery status above the peer list.
 // It follows the crush pattern: no tea.Model, no Update(), no callbacks.
 // The main app.Update() calls imperative methods directly.
 type StatusLine struct {
@@ -34,10 +36,11 @@ type StatusLine struct {
 	publicRoomCode string
 	editMode       bool
 	editInput      textinput.Model
+	theme          Theme
 }
 
-// NewStatusLine creates a new StatusLine.
-func NewStatusLine() *StatusLine {
+// NewStatusLine creates a new StatusLine with the given theme.
+func NewStatusLine(theme Theme) *StatusLine {
 	ti := textinput.New()
 	ti.Prompt = ""
 	ti.CharLimit = 50
@@ -45,6 +48,7 @@ func NewStatusLine() *StatusLine {
 		connection: StatusDisconnected,
 		discovery:  DiscoveryNone,
 		editInput:  ti,
+		theme:      theme,
 	}
 }
 
@@ -163,8 +167,15 @@ func (s *StatusLine) HandleKeyPress(msg tea.KeyPressMsg) (StatusLineResult, tea.
 	}
 }
 
-// Render renders the status line to fit within the given width.
+// Render renders the status line as a two-line layout:
+//
+//	Line 1: DisplayName (DeviceName)
+//	Line 2: You can be discovered [on this network] [in room ABCDE]
+//
+// When in edit mode, line 2 shows the edit prompt instead.
+// When not connected, line 2 shows the connection status.
 func (s *StatusLine) Render(width int) string {
+	// --- Line 1: identity ---
 	displayName := s.displayName
 	if displayName == "" {
 		displayName = "Unknown"
@@ -175,80 +186,47 @@ func (s *StatusLine) Render(width int) string {
 		identity = displayName + " (" + s.deviceName + ")"
 	}
 
-	var statusText string
-	switch s.connection {
-	case StatusConnected:
-		statusText = "● Visible"
-	case StatusConnecting:
-		statusText = "○ Connecting..."
-	case StatusReconnecting:
-		statusText = "◌ Reconnecting..."
-	default:
-		statusText = "○ Disconnected"
-	}
-
-	var rightText string
-	if s.publicRoomCode != "" {
-		rightText = "Visible in room " + strings.ToUpper(s.publicRoomCode)
-	}
-
-	if s.editMode {
-		rightText = fmt.Sprintf("> %s_", s.editInput.Value())
-	}
-
-	const sep = "  " // separator between sections
-
-	// Without a valid width, fall back to simple concatenation with a 25-char cap.
-	if width <= 0 {
-		if runes := []rune(identity); len(runes) > 25 {
-			identity = string(runes[:22]) + "..."
-		}
-		left := identity + sep + statusText
-		if rightText != "" {
-			return left + sep + rightText
-		}
-		return left
-	}
-
-	// Fixed portion: "  statusText" plus optional "  rightText"
-	fixedLen := len(sep) + utf8.RuneCountInString(statusText)
-	if rightText != "" {
-		fixedLen += len(sep) + utf8.RuneCountInString(rightText)
-	}
-
-	// Budget for the identity text: whatever width remains after fixed parts.
-	maxNameLen := width - fixedLen
-	if maxNameLen < 4 {
-		maxNameLen = 4 // minimum: 1 char + "..."
-	}
-	if maxNameLen > 25 {
-		maxNameLen = 25
+	maxNameLen := 40
+	if width > 0 && width < maxNameLen {
+		maxNameLen = width
 	}
 	if runes := []rune(identity); len(runes) > maxNameLen {
+		if maxNameLen < 4 {
+			maxNameLen = 4
+		}
 		identity = string(runes[:maxNameLen-3]) + "..."
 	}
 
-	left := identity + sep + statusText
-	leftRuneLen := utf8.RuneCountInString(left)
+	line1 := identity
 
-	if rightText == "" {
-		if leftRuneLen < width {
-			return left + strings.Repeat(" ", width-leftRuneLen)
+	// --- Line 2: discovery / status / edit ---
+	var line2 string
+
+	if s.editMode {
+		line2 = fmt.Sprintf("> %s_", s.editInput.Value())
+	} else {
+		switch s.connection {
+		case StatusConnected:
+			networkBadge := lipgloss.NewStyle().
+				Foreground(s.theme.NetworkBlue).
+				Render("on this network")
+
+			if s.publicRoomCode != "" {
+				roomBadge := lipgloss.NewStyle().
+					Foreground(s.theme.RoomYellow).
+					Render("in room " + strings.ToUpper(s.publicRoomCode))
+				line2 = "You can be discovered " + networkBadge + " " + roomBadge
+			} else {
+				line2 = "You can be discovered " + networkBadge
+			}
+		case StatusConnecting:
+			line2 = "○ Connecting..."
+		case StatusReconnecting:
+			line2 = "◌ Reconnecting..."
+		default:
+			line2 = "○ Disconnected"
 		}
-		return string([]rune(left)[:width])
 	}
 
-	// Pad between left and right to fill width.
-	rightRuneLen := utf8.RuneCountInString(rightText)
-	gap := width - leftRuneLen - rightRuneLen
-	if gap < utf8.RuneCountInString(sep) {
-		gap = utf8.RuneCountInString(sep)
-	}
-	line := left + strings.Repeat(" ", gap) + rightText
-
-	// Hard-truncate if still too wide.
-	if lineRunes := []rune(line); len(lineRunes) > width {
-		line = string(lineRunes[:width])
-	}
-	return line
+	return line1 + "\n" + line2
 }

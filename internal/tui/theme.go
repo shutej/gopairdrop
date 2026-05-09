@@ -26,6 +26,10 @@ type Theme struct {
 	Transfer color.Color // Transfer-related messages and toasts
 	Dir      color.Color // Directory names in file browser
 
+	// Discovery status colors (matching PairDrop web UI).
+	NetworkBlue color.Color // "on this network" discovery badge
+	RoomYellow  color.Color // "in room XXXXX" discovery badge
+
 	// Foreground colors.
 	Text color.Color // Primary foreground (bright)
 	Dim  color.Color // Muted/secondary text
@@ -56,6 +60,9 @@ func DefaultTheme() Theme {
 	t.Warning = lipgloss.Color("3")  // Yellow
 	t.Transfer = lipgloss.Color("5") // Magenta
 	t.Dir = lipgloss.Color("4")      // Blue
+
+	t.NetworkBlue = lipgloss.Color("#4285f4") // PairDrop web "on this network" blue
+	t.RoomYellow = lipgloss.Color("#e8a218")  // PairDrop web "in room" golden yellow
 
 	t.Text = lipgloss.Color("15") // Bright white
 	t.Dim = lipgloss.Color("8")   // Gray

@@ -28,9 +28,9 @@ func TestApp_HandleMouse_PeerListClick(t *testing.T) {
 		{ID: "p2", DisplayName: "Bob", DeviceName: "PC"},
 	})
 
-	// Peer list rows start at row 4 (status line + box border + title + blank).
-	// Click on second peer at row 5.
-	msg := tea.MouseClickMsg{X: 5, Y: 5, Button: tea.MouseLeft}
+	// Peer list rows start at row 5 (identity + discovery + box border + title + blank).
+	// Click on second peer at row 6.
+	msg := tea.MouseClickMsg{X: 5, Y: 6, Button: tea.MouseLeft}
 	a.handleMouse(msg)
 
 	if a.peerList.SelectedIndex() != 1 {

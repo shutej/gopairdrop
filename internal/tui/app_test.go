@@ -464,8 +464,8 @@ func TestViewStatusLine_ConnectedInPublicRoom(t *testing.T) {
 	a.statusLine.publicRoomCode = "abc12"
 
 	result := a.viewStatusLine()
-	if !strings.Contains(result, "Visible in room ABC12") {
-		t.Errorf("expected 'Visible in room ABC12' in status line, got %q", result)
+	if !strings.Contains(result, "in room ABC12") {
+		t.Errorf("expected 'in room ABC12' in status line, got %q", result)
 	}
 }
 
@@ -505,10 +505,11 @@ func TestViewStatusLine_Truncation(t *testing.T) {
 	a.statusLine.connection = StatusConnected
 
 	result := a.viewStatusLine()
-	if len(result) > 80 {
-		t.Errorf("status line too long: %d chars", len(result))
+	lines := strings.SplitN(result, "\n", 2)
+	if len([]rune(lines[0])) > 40 {
+		t.Errorf("identity line too long: %d runes", len([]rune(lines[0])))
 	}
-	if !strings.Contains(result, "...") {
+	if !strings.Contains(lines[0], "...") {
 		t.Error("expected truncated display name with ...")
 	}
 }

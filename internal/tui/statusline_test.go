@@ -3,13 +3,16 @@ package tui
 import (
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 )
 
+func newTestStatusLine() *StatusLine {
+	return NewStatusLine(DefaultTheme())
+}
+
 func TestNewStatusLine_Defaults(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	if s.connection != StatusDisconnected {
 		t.Errorf("expected StatusDisconnected, got %d", s.connection)
 	}
@@ -25,7 +28,7 @@ func TestNewStatusLine_Defaults(t *testing.T) {
 }
 
 func TestStatusLine_SetConnectionState(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetConnectionState(StatusConnected)
 	if s.Connection() != StatusConnected {
 		t.Errorf("expected StatusConnected, got %d", s.Connection())
@@ -37,7 +40,7 @@ func TestStatusLine_SetConnectionState(t *testing.T) {
 }
 
 func TestStatusLine_SetRoomID(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 
 	s.SetRoomID("abc12")
 	if s.PublicRoomCode() != "abc12" {
@@ -57,7 +60,7 @@ func TestStatusLine_SetRoomID(t *testing.T) {
 }
 
 func TestStatusLine_SetEditMode(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.editInput.SetValue("leftover")
 
 	s.SetEditMode(true)
@@ -75,7 +78,7 @@ func TestStatusLine_SetEditMode(t *testing.T) {
 }
 
 func TestStatusLine_SetDisplayName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("Alice")
 	if s.DisplayName() != "Alice" {
 		t.Errorf("expected 'Alice', got %q", s.DisplayName())
@@ -83,7 +86,7 @@ func TestStatusLine_SetDisplayName(t *testing.T) {
 }
 
 func TestStatusLine_SetDeviceName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDeviceName("MacBook")
 	if s.DeviceName() != "MacBook" {
 		t.Errorf("expected 'MacBook', got %q", s.DeviceName())
@@ -91,21 +94,28 @@ func TestStatusLine_SetDeviceName(t *testing.T) {
 }
 
 func TestStatusLine_Render_Connected(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("TestUser")
 	s.SetConnectionState(StatusConnected)
 
 	result := s.Render(80)
-	if !strings.Contains(result, "TestUser") {
-		t.Errorf("expected 'TestUser' in render, got %q", result)
+	lines := strings.SplitN(result, "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %q", len(lines), result)
 	}
-	if !strings.Contains(result, "● Visible") {
-		t.Errorf("expected '● Visible' in render, got %q", result)
+	if !strings.Contains(lines[0], "TestUser") {
+		t.Errorf("expected 'TestUser' on line 1, got %q", lines[0])
+	}
+	if !strings.Contains(lines[1], "You can be discovered") {
+		t.Errorf("expected 'You can be discovered' on line 2, got %q", lines[1])
+	}
+	if !strings.Contains(lines[1], "on this network") {
+		t.Errorf("expected 'on this network' on line 2, got %q", lines[1])
 	}
 }
 
 func TestStatusLine_Render_Disconnected(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetConnectionState(StatusDisconnected)
 
 	result := s.Render(80)
@@ -115,7 +125,7 @@ func TestStatusLine_Render_Disconnected(t *testing.T) {
 }
 
 func TestStatusLine_Render_Connecting(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetConnectionState(StatusConnecting)
 
 	result := s.Render(80)
@@ -125,7 +135,7 @@ func TestStatusLine_Render_Connecting(t *testing.T) {
 }
 
 func TestStatusLine_Render_Reconnecting(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetConnectionState(StatusReconnecting)
 
 	result := s.Render(80)
@@ -135,7 +145,7 @@ func TestStatusLine_Render_Reconnecting(t *testing.T) {
 }
 
 func TestStatusLine_Render_EmptyDisplayName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetConnectionState(StatusConnected)
 
 	result := s.Render(80)
@@ -145,23 +155,22 @@ func TestStatusLine_Render_EmptyDisplayName(t *testing.T) {
 }
 
 func TestStatusLine_Render_TruncatesLongName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("ThisIsAVeryLongDisplayNameThatShouldBeTruncated")
 	s.SetConnectionState(StatusConnected)
 
 	result := s.Render(80)
-	if !strings.Contains(result, "...") {
+	lines := strings.SplitN(result, "\n", 2)
+	if !strings.Contains(lines[0], "...") {
 		t.Error("expected truncated display name with ...")
 	}
-	// The truncated name should be at most 25 chars.
-	parts := strings.SplitN(result, "  ", 2)
-	if len(parts[0]) > 25 {
-		t.Errorf("expected display name <= 25 chars, got %d: %q", len(parts[0]), parts[0])
+	if len([]rune(lines[0])) > 40 {
+		t.Errorf("expected identity line <= 40 runes, got %d: %q", len([]rune(lines[0])), lines[0])
 	}
 }
 
 func TestStatusLine_Render_DeviceName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("Alice")
 	s.SetDeviceName("MacBook")
 	s.SetConnectionState(StatusConnected)
@@ -173,34 +182,34 @@ func TestStatusLine_Render_DeviceName(t *testing.T) {
 }
 
 func TestStatusLine_Render_EmptyDeviceName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("Alice")
 	s.SetConnectionState(StatusConnected)
 
 	result := s.Render(80)
-	if strings.Contains(result, "(") {
-		t.Errorf("expected no parentheses when deviceName is empty, got %q", result)
+	lines := strings.SplitN(result, "\n", 2)
+	if strings.Contains(lines[0], "(") {
+		t.Errorf("expected no parentheses when deviceName is empty, got %q", lines[0])
 	}
 }
 
 func TestStatusLine_Render_InPublicRoom(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("TestUser")
 	s.SetConnectionState(StatusConnected)
 	s.SetRoomID("abc12")
 
 	result := s.Render(80)
-	if !strings.Contains(result, "Visible in room ABC12") {
-		t.Errorf("expected 'Visible in room ABC12' in render, got %q", result)
+	if !strings.Contains(result, "in room ABC12") {
+		t.Errorf("expected 'in room ABC12' in render, got %q", result)
 	}
-	// Should NOT contain [JOIN...] badge (removed).
-	if strings.Contains(result, "[JOIN...]") {
-		t.Error("expected no [JOIN...] badge")
+	if !strings.Contains(result, "on this network") {
+		t.Errorf("expected 'on this network' in render, got %q", result)
 	}
 }
 
 func TestStatusLine_Render_EditMode(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 	s.editInput.SetValue("new")
 
@@ -210,90 +219,57 @@ func TestStatusLine_Render_EditMode(t *testing.T) {
 	}
 }
 
-func TestStatusLine_Render_NoJoinWhenDisconnected(t *testing.T) {
-	s := NewStatusLine()
-	s.SetConnectionState(StatusDisconnected)
-
-	result := s.Render(80)
-	if strings.Contains(result, "[JOIN...]") {
-		t.Error("expected no [JOIN...] when disconnected")
-	}
-}
-
-func TestStatusLine_Render_ExactWidth(t *testing.T) {
-	s := NewStatusLine()
+func TestStatusLine_Render_TwoLines(t *testing.T) {
+	s := newTestStatusLine()
 	s.SetDisplayName("Alice")
 	s.SetConnectionState(StatusConnected)
 
 	result := s.Render(80)
-	if utf8.RuneCountInString(result) != 80 {
-		t.Errorf("expected output length 80, got %d: %q", utf8.RuneCountInString(result), result)
+	lines := strings.SplitN(result, "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %q", len(lines), result)
+	}
+	if lines[0] != "Alice" {
+		t.Errorf("expected line 1 to be 'Alice', got %q", lines[0])
 	}
 }
 
-func TestStatusLine_Render_ConnectedNoRightText(t *testing.T) {
-	s := NewStatusLine()
-	s.SetDisplayName("Alice")
-	s.SetConnectionState(StatusConnected)
-
-	result := s.Render(80)
-	// No right-side badge when connected without a room.
-	if strings.Contains(result, "[JOIN...]") {
-		t.Error("expected no [JOIN...] badge")
-	}
-	if !strings.Contains(result, "● Visible") {
-		t.Errorf("expected '● Visible' in render, got %q", result)
-	}
-}
-
-func TestStatusLine_Render_NarrowWidth_TruncatesName(t *testing.T) {
-	s := NewStatusLine()
-	s.SetDisplayName("AVeryLongDisplayName")
-	s.SetDeviceName("PC")
-	s.SetConnectionState(StatusConnected)
-	s.SetRoomID("abc12")
-
-	result := s.Render(35)
-	if utf8.RuneCountInString(result) > 35 {
-		t.Errorf("expected output <= 35 chars, got %d: %q", utf8.RuneCountInString(result), result)
-	}
-	if !strings.Contains(result, "● Visible") {
-		t.Errorf("expected status text preserved, got %q", result)
-	}
-}
-
-func TestStatusLine_Render_RoomCode_RightAligned(t *testing.T) {
-	s := NewStatusLine()
+func TestStatusLine_Render_ConnectedWithDeviceAndRoom(t *testing.T) {
+	s := newTestStatusLine()
 	s.SetDisplayName("Bob")
+	s.SetDeviceName("PC")
 	s.SetConnectionState(StatusConnected)
 	s.SetRoomID("xyz99")
 
 	result := s.Render(60)
-	if !strings.HasSuffix(result, "Visible in room XYZ99") {
-		t.Errorf("expected room code at right edge, got %q", result)
+	lines := strings.SplitN(result, "\n", 2)
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 lines, got %d: %q", len(lines), result)
 	}
-	if utf8.RuneCountInString(result) != 60 {
-		t.Errorf("expected output length 60, got %d: %q", utf8.RuneCountInString(result), result)
+	if !strings.Contains(lines[0], "Bob (PC)") {
+		t.Errorf("expected 'Bob (PC)' on line 1, got %q", lines[0])
+	}
+	if !strings.Contains(lines[1], "in room XYZ99") {
+		t.Errorf("expected 'in room XYZ99' on line 2, got %q", lines[1])
 	}
 }
 
-func TestStatusLine_Render_NoRightText_PadsToWidth(t *testing.T) {
-	s := NewStatusLine()
+func TestStatusLine_Render_DisconnectedShowsStatus(t *testing.T) {
+	s := newTestStatusLine()
 	s.SetDisplayName("Carol")
 	s.SetConnectionState(StatusDisconnected)
 
 	result := s.Render(50)
-	if utf8.RuneCountInString(result) != 50 {
-		t.Errorf("expected output length 50, got %d: %q", utf8.RuneCountInString(result), result)
-	}
-	// Should contain the content left-aligned with trailing spaces
 	if !strings.Contains(result, "Carol") {
 		t.Errorf("expected 'Carol' in render, got %q", result)
+	}
+	if !strings.Contains(result, "Disconnected") {
+		t.Errorf("expected 'Disconnected' in render, got %q", result)
 	}
 }
 
 func TestStatusLine_HandleKeyPress_NotInEditMode(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	result, cmd := s.HandleKeyPress(tea.KeyPressMsg{Code: 'a'})
 	if result != StatusLineNoAction {
 		t.Errorf("expected StatusLineNoAction, got %d", result)
@@ -304,7 +280,7 @@ func TestStatusLine_HandleKeyPress_NotInEditMode(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_TypeCharacters(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 
 	s.HandleKeyPress(tea.KeyPressMsg{Code: 'h'})
@@ -319,7 +295,7 @@ func TestStatusLine_HandleKeyPress_TypeCharacters(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_Backspace(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 	s.editInput.SetValue("abc")
 
@@ -331,7 +307,7 @@ func TestStatusLine_HandleKeyPress_Backspace(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_BackspaceEmpty(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 
 	s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyBackspace})
@@ -342,7 +318,7 @@ func TestStatusLine_HandleKeyPress_BackspaceEmpty(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_Enter_ValidName(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 	s.editInput.SetValue("NewName")
 
@@ -360,7 +336,7 @@ func TestStatusLine_HandleKeyPress_Enter_ValidName(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_Enter_EmptyBuffer(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 
 	result, _ := s.HandleKeyPress(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -377,7 +353,7 @@ func TestStatusLine_HandleKeyPress_Enter_EmptyBuffer(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_Enter_WhitespaceOnly(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 	s.editInput.SetValue("   ")
 
@@ -392,7 +368,7 @@ func TestStatusLine_HandleKeyPress_Enter_WhitespaceOnly(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_Escape(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetEditMode(true)
 	s.editInput.SetValue("partial")
 
@@ -410,7 +386,7 @@ func TestStatusLine_HandleKeyPress_Escape(t *testing.T) {
 }
 
 func TestStatusLine_HandleKeyPress_FullEditCycle(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("OldName")
 
 	// Enter edit mode.
@@ -454,7 +430,7 @@ func TestStatusLine_HandleKeyPress_BackspaceMultiByteRune(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewStatusLine()
+			s := newTestStatusLine()
 			s.SetEditMode(true)
 			s.editInput.SetValue(tt.buffer)
 
@@ -479,7 +455,7 @@ func TestStatusLine_HandleKeyPress_TypeMultiByteRune(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewStatusLine()
+			s := newTestStatusLine()
 			s.SetEditMode(true)
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
@@ -509,7 +485,7 @@ func TestStatusLine_HandleKeyPress_RejectsControlCharacters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewStatusLine()
+			s := newTestStatusLine()
 			s.SetEditMode(true)
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
@@ -536,7 +512,7 @@ func TestStatusLine_HandleKeyPress_AcceptsPrintableCharacters(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewStatusLine()
+			s := newTestStatusLine()
 			s.SetEditMode(true)
 
 			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
@@ -555,35 +531,34 @@ func TestStatusLine_Render_TruncatesMultiByteNames(t *testing.T) {
 		wantSuffix  string
 	}{
 		{
-			"CJK name exceeding 25 runes",
-			"这是一个非常非常非常长的中文显示名称超过了二十五个字符的限制要截断",
+			"CJK name exceeding 40 runes",
+			"这是一个非常非常非常长的中文显示名称超过了二十五个字符的限制要截断加更多文字来超过四十个",
 			"...",
 		},
 		{
-			"emoji name exceeding 25 runes",
-			"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+			"emoji name exceeding 40 runes",
+			"😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
 			"...",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			s := NewStatusLine()
+			s := newTestStatusLine()
 			s.SetDisplayName(tt.displayName)
 			s.SetConnectionState(StatusConnected)
 
 			result := s.Render(80)
+			lines := strings.SplitN(result, "\n", 2)
 
-			if !strings.Contains(result, tt.wantSuffix) {
-				t.Errorf("expected %q in render output, got %q", tt.wantSuffix, result)
+			if !strings.Contains(lines[0], tt.wantSuffix) {
+				t.Errorf("expected %q in identity line, got %q", tt.wantSuffix, lines[0])
 			}
 
 			// Verify the truncated name portion is valid UTF-8.
-			parts := strings.SplitN(result, "  ", 2)
-			truncatedName := parts[0]
-			for _, r := range truncatedName {
+			for _, r := range lines[0] {
 				if r == '\uFFFD' {
-					t.Errorf("found replacement character U+FFFD in truncated name %q, indicates corrupt multi-byte char", truncatedName)
+					t.Errorf("found replacement character U+FFFD in truncated name %q, indicates corrupt multi-byte char", lines[0])
 					break
 				}
 			}
@@ -592,17 +567,16 @@ func TestStatusLine_Render_TruncatesMultiByteNames(t *testing.T) {
 }
 
 func TestStatusLine_Render_ShortMultiByteNameNotTruncated(t *testing.T) {
-	s := NewStatusLine()
+	s := newTestStatusLine()
 	s.SetDisplayName("你好世界")
 	s.SetConnectionState(StatusDisconnected)
 
 	result := s.Render(80)
-	if !strings.Contains(result, "你好世界") {
-		t.Errorf("expected full name in render output, got %q", result)
+	lines := strings.SplitN(result, "\n", 2)
+	if !strings.Contains(lines[0], "你好世界") {
+		t.Errorf("expected full name in identity line, got %q", lines[0])
 	}
-	// The display name portion (before the first double-space) should not end with "...".
-	parts := strings.SplitN(result, "  ", 2)
-	if strings.HasSuffix(parts[0], "...") {
-		t.Errorf("short multi-byte name should not be truncated, got name part %q", parts[0])
+	if strings.HasSuffix(lines[0], "...") {
+		t.Errorf("short multi-byte name should not be truncated, got %q", lines[0])
 	}
 }
