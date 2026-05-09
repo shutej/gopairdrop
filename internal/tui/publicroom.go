@@ -286,7 +286,7 @@ func (pr *PublicRoom) renderDivider(width int) string {
 	left := lineLen / 2
 	right := lineLen - left
 
-	dimStyle := lipgloss.NewStyle().Foreground(pr.theme.Dim)
+	dimStyle := lipgloss.NewStyle().Foreground(pr.theme.Dim).Inline(true)
 	return dimStyle.Render(strings.Repeat("─", left) + label + strings.Repeat("─", right))
 }
 
