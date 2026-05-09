@@ -331,7 +331,8 @@ type Text struct {
 	Text     string      `json:"text"`
 }
 
-// DisplayNameChanged broadcasts a new display name.
+// DisplayNameChanged notifies a peer of a display name change.
+// Sent peer-to-peer over WebRTC data channels (matching the web client behavior).
 type DisplayNameChanged struct {
 	Type        MessageType `json:"type"`
 	DisplayName string      `json:"displayName"`

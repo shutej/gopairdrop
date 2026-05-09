@@ -137,6 +137,12 @@ type PeersMsg struct {
 	Peers []Peer
 }
 
+// PeerDisplayNameChangedMsg is received when a remote peer changes their display name.
+type PeerDisplayNameChangedMsg struct {
+	PeerID      string
+	DisplayName string
+}
+
 // --- Transfer messages ---
 
 // TransferRequestMsg is received when a remote peer wants to send files.

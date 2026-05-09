@@ -107,6 +107,18 @@ func (p *PeerList) Len() int {
 	return len(p.peers)
 }
 
+// UpdatePeerDisplayName updates the display name of a peer by ID.
+// Returns true if the peer was found and updated.
+func (p *PeerList) UpdatePeerDisplayName(peerID, displayName string) bool {
+	for i, peer := range p.peers {
+		if peer.ID == peerID {
+			p.peers[i].DisplayName = displayName
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveName looks up a peer's display name by ID. Falls back to "A peer".
 func (p *PeerList) ResolveName(peerID string) string {
 	for _, peer := range p.peers {

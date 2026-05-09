@@ -212,6 +212,10 @@ main_switch:
 		a.peerList.RemovePeer(msg.PeerID)
 		return a, a.msgReader()
 
+	case PeerDisplayNameChangedMsg:
+		a.peerList.UpdatePeerDisplayName(msg.PeerID, msg.DisplayName)
+		return a, a.msgReader()
+
 	case PeersMsg:
 		a.peerList.SetPeers(msg.Peers)
 		return a, a.msgReader()
@@ -452,6 +456,8 @@ func (a *App) handleChannelMsg(m tea.Msg) {
 		a.peerList.AddPeer(msg.Peer)
 	case PeerLeftMsg:
 		a.peerList.RemovePeer(msg.PeerID)
+	case PeerDisplayNameChangedMsg:
+		a.peerList.UpdatePeerDisplayName(msg.PeerID, msg.DisplayName)
 	case PeersMsg:
 		a.peerList.SetPeers(msg.Peers)
 	case PublicRoomMsg:

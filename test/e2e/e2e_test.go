@@ -405,27 +405,34 @@ Type "q"
 // Test: Display Name Change
 // --------------------------------------------------------------------------
 
-// TestE2E_DisplayNameChange verifies that the TUI's display name edit flow
-// works: press 'n' to enter edit mode, type a new name, press Enter, and
-// see the updated name in the status line.
+// TestE2E_DisplayNameChange verifies that when one node changes its display
+// name, the other node sees the updated name in its peer list. The name
+// change is sent to each peer individually over the WebRTC data channel,
+// matching the reference PairDrop web client behavior.
 //
-// Note: The PairDrop protocol treats display-name-changed as a peer-to-peer
-// relay (requires a "to" field), NOT a server-side state update. Other peers
-// do not see name changes in their peer lists. This test only verifies the
-// local TUI editing flow.
+// Flow:
+// - Node A and Node B connect and discover each other.
+// - Node A presses 'n' to enter name edit mode, types "E2ETestAlpha", and
+//   presses Enter. This sends display-name-changed to Node B over WebRTC.
+// - Node B waits to see "E2ETestAlpha" in its peer list.
 //
-// Events tested: DisplayNameChanged (local confirmation)
+// Events tested: DisplayNameChanged (sent via WebRTC data channel to peer)
 func TestE2E_DisplayNameChange(t *testing.T) {
 	outputDir := ensureOutputDir(t)
 
-	// Single-node test: verify the TUI name editing flow locally.
-	tape := generateTape(
-		filepath.Join(outputDir, "display_name_change.gif"),
-		"90s",
-		fmt.Sprintf(`Type "%s"
+	// Log files for debugging.
+	logA := filepath.Join(outputDir, "display_name_change_nodeA.log")
+	logB := filepath.Join(outputDir, "display_name_change_nodeB.log")
+
+	// Node A: changes its display name after discovering Node B.
+	tapeA := generateTape(
+		filepath.Join(outputDir, "display_name_change_nodeA.gif"),
+		"120s",
+		fmt.Sprintf(`Type "GOPAIRDROP_DEBUG=1 GOPAIRDROP_LOGFILE=%s %s"
 Enter
 Wait+Screen@30s /Visible/
-Sleep 2s
+Wait+Screen@60s /IP/
+Sleep 5s
 
 # Press 'n' to enter display name edit mode.
 Type "n"
@@ -436,31 +443,39 @@ Type "E2ETestAlpha"
 Enter
 Sleep 2s
 
-# Verify the new name appears in the status line.
+# Verify the new name appears in our own status line.
 Wait+Screen@15s /E2ETestAlpha/
-Sleep 3s
+Sleep 10s
 Type "q"
-`, binaryPath),
+`, logA, binaryPath),
 	)
 
-	outputDir2 := ensureOutputDir(t)
-	tapePath := filepath.Join(outputDir2, "display_name_change.tape")
-	if err := os.WriteFile(tapePath, []byte(tape), 0o644); err != nil {
-		t.Fatalf("write tape: %v", err)
-	}
-	t.Logf("Tape: %s", tapePath)
+	// Node B: waits for Node A's name to change in the peer list.
+	tapeB := generateTape(
+		filepath.Join(outputDir, "display_name_change_nodeB.gif"),
+		"120s",
+		fmt.Sprintf(`Sleep 3s
+Type "GOPAIRDROP_DEBUG=1 GOPAIRDROP_LOGFILE=%s %s"
+Enter
+Wait+Screen@30s /Visible/
+Wait+Screen@60s /IP/
 
-	cmd := exec.Command("vhs", tapePath)
-	cmd.Dir = repoRoot
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		t.Logf("Tape FAILED. Contents:\n%s", tape)
+# Wait for Node A's new display name to appear in the peer list.
+Wait+Screen@60s /E2ETestAlpha/
+Sleep 3s
+Type "q"
+`, logB, binaryPath),
+	)
+
+	if err := runTwoTapes(t, "display_name_change", tapeA, tapeB); err != nil {
+		// Dump log files for debugging.
+		for _, lf := range []string{logA, logB} {
+			if data, readErr := os.ReadFile(lf); readErr == nil {
+				t.Logf("Log file %s:\n%s", filepath.Base(lf), string(data))
+			}
+		}
 		t.Fatalf("display name change test failed: %v", err)
 	}
-
-	gifPath := filepath.Join(outputDir, "display_name_change.gif")
-	t.Logf("GIF output: %s", gifPath)
 }
 
 // --------------------------------------------------------------------------

@@ -32,6 +32,10 @@ type FilesTransferResponseCallback func(peerID string, resp pairdrop.FilesTransf
 // TextCallback is called when a text message arrives via the data channel.
 type TextCallback func(peerID string, text pairdrop.Text)
 
+// DisplayNameChangedCallback is called when a peer sends a display name change
+// via the data channel.
+type DisplayNameChangedCallback func(peerID string, displayName string)
+
 // MessageTransferCompleteCallback is called when all files in a transfer are done.
 type MessageTransferCompleteCallback func(peerID string)
 
@@ -70,6 +74,7 @@ type TransferManager struct {
 	requestCB    RequestCallback
 	responseCB   FilesTransferResponseCallback
 	textCB       TextCallback
+	dnChangedCB  DisplayNameChangedCallback
 	msgCompCB    MessageTransferCompleteCallback
 	sendCompCB   SendCompleteCallback
 	saveDir      string // directory for saving received files
@@ -172,6 +177,13 @@ func (tm *TransferManager) SetTextCallback(cb TextCallback) {
 	tm.textCB = cb
 }
 
+// SetDisplayNameChangedCallback sets the callback for incoming display name changes.
+func (tm *TransferManager) SetDisplayNameChangedCallback(cb DisplayNameChangedCallback) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	tm.dnChangedCB = cb
+}
+
 // SetMessageTransferCompleteCallback sets the callback for transfer completion.
 func (tm *TransferManager) SetMessageTransferCompleteCallback(cb MessageTransferCompleteCallback) {
 	tm.mu.Lock()
@@ -257,6 +269,14 @@ func (tm *TransferManager) SendText(peerID, text string) error {
 	return tm.sendControl(pairdrop.Text{
 		Type: pairdrop.MessageText,
 		Text: base64.StdEncoding.EncodeToString([]byte(text)),
+	})
+}
+
+// SendDisplayName sends a display-name-changed message to a peer via the data channel.
+func (tm *TransferManager) SendDisplayName(displayName string) error {
+	return tm.sendControl(pairdrop.DisplayNameChanged{
+		Type:        pairdrop.MessageDisplayNameChanged,
+		DisplayName: displayName,
 	})
 }
 
@@ -719,6 +739,16 @@ func (tm *TransferManager) OnText(peerID string, text pairdrop.Text) {
 	}
 }
 
+// OnDisplayNameChanged is called when a display-name-changed message arrives via the data channel.
+func (tm *TransferManager) OnDisplayNameChanged(peerID string, displayName string) {
+	tm.mu.Lock()
+	cb := tm.dnChangedCB
+	tm.mu.Unlock()
+	if cb != nil {
+		cb(peerID, displayName)
+	}
+}
+
 // OnMessageTransferComplete is called when all files in a transfer are done.
 func (tm *TransferManager) OnMessageTransferComplete(peerID string) {
 	tm.mu.Lock()
@@ -871,6 +901,7 @@ type TransferReceiver interface {
 	OnRequest(peerID string, req pairdrop.Request)
 	OnFilesTransferResponse(peerID string, resp pairdrop.FilesTransferResponse)
 	OnText(peerID string, text pairdrop.Text)
+	OnDisplayNameChanged(peerID string, displayName string)
 	OnMessageTransferComplete(peerID string)
 }
 
@@ -943,6 +974,13 @@ func (h *MessageHandler) HandleMessage(peerID string, data []byte) {
 			return
 		}
 		h.transfer.OnText(peerID, txt)
+	case string(pairdrop.MessageDisplayNameChanged):
+		var dnc pairdrop.DisplayNameChanged
+		if err := json.Unmarshal(data, &dnc); err != nil {
+			h.logger.Warn("failed to parse display-name-changed message", "error", err)
+			return
+		}
+		h.transfer.OnDisplayNameChanged(peerID, dnc.DisplayName)
 	case string(pairdrop.MessageMessageTransferComplete):
 		h.transfer.OnMessageTransferComplete(peerID)
 	}

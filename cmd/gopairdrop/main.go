@@ -140,12 +140,8 @@ func wireAppCallbacks(app *tui.App, client *pairdrop.Client, store pairdrop.Pair
 		}
 		return devices
 	}
-	app.OnChangeDisplayName = func(name string) {
-		if err := client.SendDisplayNameChanged(name); err != nil {
-			logger.Warn("failed to change display name", "error", err)
-			app.AddMessage(tui.RoleError, "Failed to change display name: %v", err)
-		}
-	}
+	// OnChangeDisplayName is set later in bridgeEvents where pm and tm are available.
+	// It needs to send to peers over WebRTC, not just to the server.
 }
 
 // transferState tracks the active transfer context across goroutines.
@@ -316,6 +312,21 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 		})
 	})
 
+	tm.SetDisplayNameChangedCallback(func(peerID string, displayName string) {
+		// Update the local peer name cache.
+		peerNamesMu.Lock()
+		if n, ok := peerNames[peerID]; ok {
+			n.DisplayName = displayName
+			peerNames[peerID] = n
+		}
+		peerNamesMu.Unlock()
+		// Update the TUI peer list.
+		app.Send(tui.PeerDisplayNameChangedMsg{
+			PeerID:      peerID,
+			DisplayName: displayName,
+		})
+	})
+
 	tm.SetMessageTransferCompleteCallback(func(peerID string) {
 		activePeerID, peerName, files, dir := active.get()
 		app.Send(tui.TransferCompleteMsg{
@@ -440,6 +451,26 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 			app.AddMessage(tui.RoleError, "Failed to send text: %v", err)
 		} else {
 			app.Send(tui.TextSentMsg{PeerID: peerID})
+		}
+	}
+
+	// Wire OnChangeDisplayName to send to all peers over WebRTC data channels,
+	// matching the web client behavior (PeersManager._notifyPeersDisplayNameChanged).
+	// Also sends to the server for local confirmation.
+	app.OnChangeDisplayName = func(name string) {
+		if err := client.SendDisplayNameChanged(name); err != nil {
+			logger.Warn("failed to change display name", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to change display name: %v", err)
+		}
+		for _, peerID := range pm.PeerIDs() {
+			conn := pm.GetPeerConn(peerID)
+			if conn == nil {
+				continue
+			}
+			tm.SetConnection(conn)
+			if err := tm.SendDisplayName(name); err != nil {
+				logger.Warn("failed to send display name to peer", "peer", peerID, "error", err)
+			}
 		}
 	}
 
