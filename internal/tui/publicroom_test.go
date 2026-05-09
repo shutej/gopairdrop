@@ -22,7 +22,7 @@ func TestNewPublicRoom(t *testing.T) {
 
 func TestPublicRoomSetRoomCode(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
-	pr.RoomURL = func(code string) string { return "https://example.com/project/?publicRoomId=" + code }
+	pr.RoomURL = func(code string) string { return "https://example.com/?publicRoomId=" + code }
 	pr.SetRoomCode("ABC12")
 
 	if !pr.inRoom {
@@ -155,7 +155,7 @@ func TestPublicRoomHandleMsgEnterClose(t *testing.T) {
 	pr.SetRoomCode("ABC12")
 	pr.focusedBtn = 0 // CLOSE
 
-	action := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -166,7 +166,7 @@ func TestPublicRoomHandleMsgEnterLeave(t *testing.T) {
 	pr.SetRoomCode("ABC12")
 	pr.focusedBtn = 1 // LEAVE
 
-	action := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionLeaveRoom); !ok {
 		t.Errorf("expected ActionLeaveRoom, got %T", action)
 	}
@@ -200,7 +200,7 @@ func TestPublicRoomJoinModeJoin(t *testing.T) {
 	}
 
 	pr.focusedBtn = 2
-	action := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	joinAction, ok := action.(ActionJoinRoom)
 	if !ok {
 		t.Fatalf("expected ActionJoinRoom, got %T", action)
@@ -218,9 +218,22 @@ func TestPublicRoomJoinModeBackspace(t *testing.T) {
 		pr.HandleMsg(tea.KeyPressMsg{Text: string(ch)})
 	}
 
+	// First backspace clears current input value but stays on same input.
+	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if pr.focusedInput != 4 {
+		t.Errorf("after first backspace, focusedInput should be 4, got %d", pr.focusedInput)
+	}
+	if pr.inputs[4].Value() != "" {
+		t.Errorf("after first backspace, input 4 should be empty, got %q", pr.inputs[4].Value())
+	}
+
+	// Second backspace on empty input moves focus back and clears previous.
 	pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if pr.focusedInput != 3 {
-		t.Errorf("after backspace, focusedInput should be 3, got %d", pr.focusedInput)
+		t.Errorf("after second backspace, focusedInput should be 3, got %d", pr.focusedInput)
+	}
+	if pr.inputs[3].Value() != "" {
+		t.Errorf("after second backspace, input 3 should be empty, got %q", pr.inputs[3].Value())
 	}
 }
 
@@ -253,7 +266,7 @@ func TestPublicRoomWindowResize(t *testing.T) {
 	pr.width = 40
 	pr.height = 20
 
-	action := pr.HandleMsg(tea.WindowSizeMsg{Width: 120, Height: 40})
+	action, _ := pr.HandleMsg(tea.WindowSizeMsg{Width: 120, Height: 40})
 	if action != nil {
 		t.Error("WindowResize should not return an action")
 	}
@@ -342,7 +355,7 @@ func TestPublicRoomHandleMsgEsc(t *testing.T) {
 	pr := NewPublicRoom(DefaultTheme())
 	pr.SetRoomCode("ABC12")
 
-	action := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := pr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose on esc, got %T", action)
 	}

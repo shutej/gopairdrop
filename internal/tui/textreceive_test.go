@@ -42,7 +42,7 @@ func TestTextReceive_TabCycles(t *testing.T) {
 func TestTextReceive_Close(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hi")
 
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -51,7 +51,7 @@ func TestTextReceive_Close(t *testing.T) {
 func TestTextReceive_Copy(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hello")
 
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: 'c'})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: 'c'})
 	copyText, ok := action.(ActionCopyText)
 	if !ok {
 		t.Errorf("expected ActionCopyText, got %T", action)
@@ -65,7 +65,7 @@ func TestTextReceive_CopyViaButton(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hello")
 	tr.focusBtn = 1
 
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	copyText, ok := action.(ActionCopyText)
 	if !ok {
 		t.Errorf("expected ActionCopyText, got %T", action)
@@ -78,7 +78,7 @@ func TestTextReceive_CopyViaButton(t *testing.T) {
 func TestTextReceive_EscCloses(t *testing.T) {
 	tr := NewTextReceive(DefaultTheme(), "Alice", "hi")
 
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}

@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
-	"golang.org/x/crypto/sha3"
 )
 
 // ServerConfig holds the configuration for connecting to a PairDrop server.
@@ -32,7 +31,7 @@ func (c ServerConfig) PairingURL(pairKey string) string {
 	if c.WebURL == "" {
 		return ""
 	}
-	return c.WebURL + "/project/?pairKey=" + pairKey
+	return c.WebURL + "/?pairKey=" + pairKey
 }
 
 // RoomURL returns the full URL for a public room code, suitable for QR codes.
@@ -41,7 +40,7 @@ func (c ServerConfig) RoomURL(roomCode string) string {
 	if c.WebURL == "" {
 		return ""
 	}
-	return c.WebURL + "/project/?publicRoomId=" + roomCode
+	return c.WebURL + "/?publicRoomId=" + roomCode
 }
 
 // DefaultServer is the public PairDrop instance.
@@ -126,7 +125,7 @@ type TransferClient interface {
 	SendProgress(progress float64) error
 	SendFileTransferComplete() error
 	SendMessageTransferComplete() error
-	SendText(text string) error
+	SendText(to, roomType, roomID, text string) error
 	SendWSChunk(to, roomType, roomID, chunk string) error
 }
 
@@ -161,7 +160,6 @@ func NewClient(config ServerConfig, events ClientEvents, logger *slog.Logger) *C
 // Connect establishes the WebSocket connection to the PairDrop server.
 func (c *Client) Connect() error {
 	c.peerID = uuid.New().String()
-	c.peerHash = computePeerIDHash(c.peerID)
 
 	serverURL, err := url.Parse(c.config.URL)
 	if err != nil {
@@ -170,7 +168,6 @@ func (c *Client) Connect() error {
 	params := serverURL.Query()
 	params.Set("webrtc_supported", "true")
 	params.Set("peer_id", c.peerID)
-	params.Set("peer_id_hash", c.peerHash)
 	serverURL.RawQuery = params.Encode()
 
 	dialer := websocket.Dialer{
@@ -397,12 +394,15 @@ func (c *Client) SendMessageTransferComplete() error {
 	return c.Send(MessageTransferComplete{Type: MessageMessageTransferComplete})
 }
 
-// SendText sends a text message to a peer.
-func (c *Client) SendText(text string) error {
+// SendText sends a text message to a specific peer.
+func (c *Client) SendText(to, roomType, roomID, text string) error {
 	encoded := base64.StdEncoding.EncodeToString([]byte(text))
 	return c.Send(Text{
-		Type: MessageText,
-		Text: encoded,
+		Type:     MessageText,
+		To:       to,
+		RoomType: roomType,
+		RoomID:   roomID,
+		Text:     encoded,
 	})
 }
 
@@ -445,16 +445,15 @@ func (c *Client) readLoop() {
 			if c.ctx.Err() != nil {
 				return
 			}
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+				select {
+				case c.events.Error <- fmt.Errorf("unexpected close: %w", err):
+				default:
+				}
+				return
+			}
 			select {
 			case c.events.Error <- fmt.Errorf("read: %w", err):
-			default:
-			}
-			return
-		}
-
-		if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
-			select {
-			case c.events.Error <- fmt.Errorf("unexpected close: %w", err):
 			default:
 			}
 			return
@@ -486,6 +485,15 @@ func (c *Client) dispatch(msg any) {
 		default:
 		}
 	case *DisplayName:
+		// The server is the authority for the peer ID and its hash. The hash
+		// is computed using a per-instance random secret that is never shared
+		// with clients, so we must accept whatever the server tells us.
+		if m.PeerIDHash != "" {
+			c.peerHash = m.PeerIDHash
+		}
+		if m.PeerID != "" {
+			c.peerID = m.PeerID
+		}
 		select {
 		case c.events.DisplayName <- *m:
 		default:
@@ -606,19 +614,6 @@ func (c *Client) dispatch(msg any) {
 		default:
 		}
 	}
-}
-
-func computePeerIDHash(peerID string) string {
-	const serverSecret = "pairdrop-server-secret"
-
-	peerHash := sha3.New512()
-	peerHash.Write([]byte(peerID))
-	peerHashDigest := peerHash.Sum(nil)
-
-	serverHash := sha3.New512()
-	serverHash.Write([]byte(serverSecret))
-	serverHash.Write(peerHashDigest)
-	return fmt.Sprintf("%x", serverHash.Sum(nil))
 }
 
 // DefaultEventsFunc returns a default ClientEvents configuration.

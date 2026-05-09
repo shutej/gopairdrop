@@ -13,6 +13,155 @@ import (
 	"github.com/pion/webrtc/v4"
 )
 
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func TestNilHandlerOnMessage(t *testing.T) {
+	conn := NewConnection(Config{}, discardLogger())
+	if conn == nil {
+		t.Fatal("NewConnection returned nil")
+	}
+	defer func() { _ = conn.Close() }()
+
+	// Simulate receiving a message before SetHandler is called.
+	// The OnMessage callback in CreateDataChannel should not panic.
+	err := conn.CreateDataChannel("test")
+	if err != nil {
+		t.Fatalf("CreateDataChannel: %v", err)
+	}
+
+	// Directly invoke the OnMessage path via the internal data channel.
+	// Since the data channel isn't connected, we test the nil guard by
+	// calling the handler field directly as the callback would.
+	h := conn.handler
+	if h != nil {
+		t.Error("handler should be nil before SetHandler is called")
+	}
+
+	// After setting a handler, it should work.
+	var called bool
+	conn.SetHandler(func(data []byte) {
+		called = true
+	})
+	h = conn.handler
+	if h == nil {
+		t.Fatal("handler should not be nil after SetHandler")
+	}
+	h([]byte("test"))
+	if !called {
+		t.Error("handler was not called")
+	}
+}
+
+func TestWaitUntilConnectedAlreadyConnected(t *testing.T) {
+	// Create two peer connections, connect them, then verify
+	// WaitUntilConnected returns immediately when already connected.
+	pc1, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatalf("create pc1: %v", err)
+	}
+	defer func() { _ = pc1.Close() }()
+
+	pc2, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatalf("create pc2: %v", err)
+	}
+	defer func() { _ = pc2.Close() }()
+
+	// Relay ICE candidates between peers.
+	pc1.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			_ = pc2.AddICECandidate(c.ToJSON())
+		}
+	})
+	pc2.OnICECandidate(func(c *webrtc.ICECandidate) {
+		if c != nil {
+			_ = pc1.AddICECandidate(c.ToJSON())
+		}
+	})
+
+	// Create data channel to trigger connection.
+	_, err = pc1.CreateDataChannel("test", nil)
+	if err != nil {
+		t.Fatalf("create data channel: %v", err)
+	}
+
+	// SDP exchange.
+	offer, err := pc1.CreateOffer(nil)
+	if err != nil {
+		t.Fatalf("create offer: %v", err)
+	}
+	if err := pc1.SetLocalDescription(offer); err != nil {
+		t.Fatalf("set local desc: %v", err)
+	}
+	if err := pc2.SetRemoteDescription(offer); err != nil {
+		t.Fatalf("set remote desc: %v", err)
+	}
+	answer, err := pc2.CreateAnswer(nil)
+	if err != nil {
+		t.Fatalf("create answer: %v", err)
+	}
+	if err := pc2.SetLocalDescription(answer); err != nil {
+		t.Fatalf("set local desc: %v", err)
+	}
+	if err := pc1.SetRemoteDescription(answer); err != nil {
+		t.Fatalf("set remote desc: %v", err)
+	}
+
+	// Wait for pc1 to be connected.
+	connected := make(chan struct{})
+	var connOnce sync.Once
+	pc1.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state == webrtc.PeerConnectionStateConnected {
+			connOnce.Do(func() { close(connected) })
+		}
+	})
+
+	select {
+	case <-connected:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for connection")
+	}
+
+	// Now wrap pc1 in our Connection and verify WaitUntilConnected
+	// returns immediately since we're already connected.
+	conn := &Connection{
+		pc:     pc1,
+		logger: discardLogger(),
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer cancel()
+
+	if err := conn.WaitUntilConnected(ctx); err != nil {
+		t.Fatalf("WaitUntilConnected should return nil for already-connected: %v", err)
+	}
+}
+
+func TestWaitUntilConnectedDoubleClose(t *testing.T) {
+	// Verify that sync.Once prevents panic when the Connected state
+	// callback fires multiple times.
+	done := make(chan struct{})
+	var once sync.Once
+
+	// Simulate the callback being invoked twice.
+	cb := func() {
+		once.Do(func() { close(done) })
+	}
+
+	// Should not panic on second call.
+	cb()
+	cb()
+
+	select {
+	case <-done:
+		// Expected: channel was closed exactly once.
+	default:
+		t.Fatal("done channel should be closed")
+	}
+}
+
 func TestIntegrationDataExchange(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	_ = logger

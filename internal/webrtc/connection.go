@@ -93,10 +93,14 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 		})
 
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+			h := c.handler
+			if h == nil {
+				return
+			}
 			if msg.IsString {
-				c.handler([]byte(msg.Data))
+				h([]byte(msg.Data))
 			} else {
-				c.handler(msg.Data)
+				h(msg.Data)
 			}
 		})
 
@@ -200,10 +204,14 @@ func (c *Connection) CreateDataChannel(label string) error {
 	})
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		h := c.handler
+		if h == nil {
+			return
+		}
 		if msg.IsString {
-			c.handler([]byte(msg.Data))
+			h([]byte(msg.Data))
 		} else {
-			c.handler(msg.Data)
+			h(msg.Data)
 		}
 	})
 
@@ -254,10 +262,16 @@ func (c *Connection) Close() error {
 
 // WaitUntilConnected blocks until the peer connection is connected or context is cancelled.
 func (c *Connection) WaitUntilConnected(ctx context.Context) error {
+	// If already connected, return immediately.
+	if c.pc.ConnectionState() == webrtc.PeerConnectionStateConnected {
+		return nil
+	}
+
 	done := make(chan struct{})
+	var once sync.Once
 	c.pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateConnected {
-			close(done)
+			once.Do(func() { close(done) })
 		}
 	})
 

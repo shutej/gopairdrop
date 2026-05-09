@@ -23,9 +23,9 @@ func newFakeDialog(id string) *fakeDialog {
 
 func (d *fakeDialog) ID() string { return d.id }
 
-func (d *fakeDialog) HandleMsg(msg tea.Msg) Action {
+func (d *fakeDialog) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	d.lastMsg = msg
-	return d.action
+	return d.action, nil
 }
 
 func (d *fakeDialog) Render(width, height int) string {
@@ -47,9 +47,12 @@ func TestOverlay_Empty(t *testing.T) {
 		t.Error("empty overlay should not contain any dialog")
 	}
 
-	action := o.HandleMsg(tea.KeyPressMsg{Code: 'a'})
+	action, cmd := o.HandleMsg(tea.KeyPressMsg{Code: 'a'})
 	if action != nil {
 		t.Errorf("expected nil action from empty overlay, got %T", action)
+	}
+	if cmd != nil {
+		t.Errorf("expected nil cmd from empty overlay, got %T", cmd)
 	}
 
 	rendered := o.Render(80, 24)
@@ -218,7 +221,7 @@ func TestOverlay_HandleMsg_RoutesToFrontOnly(t *testing.T) {
 	o.OpenDialog(front)
 
 	msg := tea.KeyPressMsg{Code: 'x'}
-	action := o.HandleMsg(msg)
+	action, _ := o.HandleMsg(msg)
 
 	// Front should have received the message.
 	if front.lastMsg == nil {
@@ -241,7 +244,7 @@ func TestOverlay_HandleMsg_ReturnsNilAction(t *testing.T) {
 	d.action = nil // explicit nil action
 	o.OpenDialog(d)
 
-	action := o.HandleMsg(tea.KeyPressMsg{Code: 'x'})
+	action, _ := o.HandleMsg(tea.KeyPressMsg{Code: 'x'})
 	if action != nil {
 		t.Errorf("expected nil action, got %T", action)
 	}

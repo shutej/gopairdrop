@@ -57,6 +57,25 @@ func TestPeerList_AddPeer(t *testing.T) {
 	}
 }
 
+func TestPeerList_AddPeer_Deduplicates(t *testing.T) {
+	pl := NewPeerList(DefaultTheme())
+	pl.AddPeer(Peer{ID: "p1", DisplayName: "Alice", DeviceName: "Mac"})
+	pl.AddPeer(Peer{ID: "p2", DisplayName: "Bob", DeviceName: "PC"})
+
+	// Re-add p1 with updated name — should update in place, not append.
+	pl.AddPeer(Peer{ID: "p1", DisplayName: "Alice2", DeviceName: "Linux"})
+
+	if pl.Len() != 2 {
+		t.Fatalf("expected 2 peers after dedup, got %d", pl.Len())
+	}
+	if pl.Peers()[0].DisplayName != "Alice2" {
+		t.Errorf("expected updated name Alice2, got %s", pl.Peers()[0].DisplayName)
+	}
+	if pl.Peers()[0].DeviceName != "Linux" {
+		t.Errorf("expected updated device Linux, got %s", pl.Peers()[0].DeviceName)
+	}
+}
+
 func TestPeerList_RemovePeer(t *testing.T) {
 	pl := NewPeerList(DefaultTheme())
 	pl.SetPeers([]Peer{

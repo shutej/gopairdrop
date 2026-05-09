@@ -61,24 +61,28 @@ func (pm *PeerManager) ConnectToPeer(peerID, roomType, roomID string) {
 		pm.mu.Unlock()
 		return
 	}
+	// Place a sentinel entry (Conn == nil) to prevent concurrent
+	// ConnectToPeer/HandleSignal from creating a duplicate connection.
+	pc := &PeerConn{
+		PeerID:   peerID,
+		RoomType: roomType,
+		RoomID:   roomID,
+	}
+	pm.peers[peerID] = pc
 	cfg := pm.rtcCfg
 	pm.mu.Unlock()
 
 	conn := webrtc.NewConnection(cfg, pm.logger)
 	if conn == nil {
 		pm.logger.Warn("failed to create WebRTC connection", "peer", peerID)
+		pm.mu.Lock()
+		delete(pm.peers, peerID)
+		pm.mu.Unlock()
 		return
 	}
 
-	pc := &PeerConn{
-		Conn:     conn,
-		PeerID:   peerID,
-		RoomType: roomType,
-		RoomID:   roomID,
-	}
-
 	pm.mu.Lock()
-	pm.peers[peerID] = pc
+	pc.Conn = conn
 	pm.mu.Unlock()
 
 	pm.wireConnection(conn, peerID, roomType, roomID)
@@ -116,45 +120,59 @@ func (pm *PeerManager) HandleSignal(sig Signal) {
 		return
 	}
 
+	var conn *webrtc.Connection
+
 	pm.mu.Lock()
 	pc, exists := pm.peers[senderID]
-	pm.mu.Unlock()
-
 	if !exists {
 		// Incoming signal from unknown peer — they are the caller.
-		// Create a connection to answer their offer.
-		conn := webrtc.NewConnection(pm.rtcCfg, pm.logger)
-		if conn == nil {
-			return
-		}
-
+		// Place a sentinel entry to prevent duplicate connections.
 		roomType := sig.RoomType
 		roomID := sig.RoomID
-
 		pc = &PeerConn{
-			Conn:     conn,
 			PeerID:   senderID,
 			RoomType: roomType,
 			RoomID:   roomID,
 		}
+		pm.peers[senderID] = pc
+		cfg := pm.rtcCfg
+		pm.mu.Unlock()
+
+		conn = webrtc.NewConnection(cfg, pm.logger)
+		if conn == nil {
+			pm.mu.Lock()
+			delete(pm.peers, senderID)
+			pm.mu.Unlock()
+			return
+		}
 
 		pm.mu.Lock()
-		pm.peers[senderID] = pc
+		pc.Conn = conn
 		pm.mu.Unlock()
 
 		pm.wireConnection(conn, senderID, roomType, roomID)
+	} else {
+		// Read Conn under the lock. If still nil, another goroutine is
+		// setting up this peer — we cannot process the signal yet.
+		conn = pc.Conn
+		pm.mu.Unlock()
+		if conn == nil {
+			pm.logger.Warn("signal arrived for peer still connecting, ignoring", "peer", senderID)
+			return
+		}
 	}
 
-	// Process the signal.
+	// Process the signal using the local conn variable (safe without lock
+	// since the pointer is never changed once set).
 	if sig.SDP != nil {
-		if err := pc.Conn.SetRemoteDescription(sig.SDP.SDP, sig.SDP.Type); err != nil {
+		if err := conn.SetRemoteDescription(sig.SDP.SDP, sig.SDP.Type); err != nil {
 			pm.logger.Warn("failed to set remote description", "peer", senderID, "error", err)
 			return
 		}
 
 		if sig.SDP.Type == "offer" {
 			// Create and send an answer.
-			answer, err := pc.Conn.CreateAnswer()
+			answer, err := conn.CreateAnswer()
 			if err != nil {
 				pm.logger.Warn("failed to create answer", "peer", senderID, "error", err)
 				return
@@ -167,7 +185,7 @@ func (pm *PeerManager) HandleSignal(sig Signal) {
 	}
 
 	if sig.ICE != nil {
-		if err := pc.Conn.AddICECandidate(sig.ICE.Candidate, sig.ICE.SDPMid, sig.ICE.SDPMLineIndex); err != nil {
+		if err := conn.AddICECandidate(sig.ICE.Candidate, sig.ICE.SDPMid, sig.ICE.SDPMLineIndex); err != nil {
 			pm.logger.Warn("failed to add ICE candidate", "peer", senderID, "error", err)
 		}
 	}
@@ -212,6 +230,17 @@ func (pm *PeerManager) GetPeerConn(peerID string) *webrtc.Connection {
 		return pc.Conn
 	}
 	return nil
+}
+
+// GetPeerRouting returns the roomType and roomID for a peer, used for
+// directing WebSocket messages to a specific peer.
+func (pm *PeerManager) GetPeerRouting(peerID string) (roomType, roomID string, ok bool) {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	if pc, found := pm.peers[peerID]; found {
+		return pc.RoomType, pc.RoomID, true
+	}
+	return "", "", false
 }
 
 // PeerIDs returns a snapshot of connected peer IDs.

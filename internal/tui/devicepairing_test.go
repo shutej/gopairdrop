@@ -74,7 +74,7 @@ func TestDevicePairing_EscProducesActionClose(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
 	dp.Init()
 
-	action := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -85,7 +85,7 @@ func TestDevicePairing_InitiateEscProducesActionClose(t *testing.T) {
 	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
 	dp.SetInitiated("123456", "secret")
 
-	action := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -96,7 +96,7 @@ func TestDevicePairing_InitiateEnterProducesActionClose(t *testing.T) {
 	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
 	dp.SetInitiated("123456", "secret")
 
-	action := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -109,7 +109,7 @@ func TestDevicePairing_JoinFormSubmitProducesActionJoinPairing(t *testing.T) {
 	dp.confirm = true
 	dp.form.State = huh.StateCompleted
 
-	action := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	join, ok := action.(ActionJoinPairing)
 	if !ok {
 		t.Fatalf("expected ActionJoinPairing, got %T", action)
@@ -126,7 +126,7 @@ func TestDevicePairing_JoinFormCancelProducesActionClose(t *testing.T) {
 	dp.confirm = false
 	dp.form.State = huh.StateCompleted
 
-	action := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -137,7 +137,7 @@ func TestDevicePairing_JoinFormAbortProducesActionClose(t *testing.T) {
 	dp.SetJoinMode()
 	dp.form.State = huh.StateAborted
 
-	action := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}

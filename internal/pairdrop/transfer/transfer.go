@@ -157,8 +157,8 @@ func (tm *TransferManager) SendFiles(peerID string, filePaths []string) error {
 }
 
 // SendText sends a text message to a peer.
-func (tm *TransferManager) SendText(peerID string, text string) error {
-	return tm.client.SendText(text)
+func (tm *TransferManager) SendText(peerID, roomType, roomID, text string) error {
+	return tm.client.SendText(peerID, roomType, roomID, text)
 }
 
 // AcceptTransfer accepts an incoming file transfer from the given peer.
@@ -386,7 +386,7 @@ func (tm *TransferManager) OnFileHeader(header pairdrop.FileHeader) {
 		return
 	}
 
-	dest := filepath.Join(tm.saveDir, filepath.Base(header.Name))
+	dest := filepath.Join(tm.saveDir, sanitizeFilename(filepath.Base(header.Name)))
 
 	// Avoid overwriting existing files by appending a numeric suffix.
 	dest = uniquePath(dest)
@@ -455,6 +455,17 @@ func (tm *TransferManager) writeChunk(data []byte) {
 		}
 		tm.progressCB(tm.recvIndex, count, tm.recvHeader.Name, progress)
 	}
+}
+
+// sanitizeFilename strips leading dots from a filename to prevent writing to
+// hidden/sensitive dotfiles (e.g. ".bashrc", ".profile") in the download directory.
+// If stripping dots leaves an empty name, it falls back to "download".
+func sanitizeFilename(name string) string {
+	sanitized := strings.TrimLeft(name, ".")
+	if sanitized == "" {
+		return "download"
+	}
+	return sanitized
 }
 
 // uniquePath returns a path that does not collide with existing files.

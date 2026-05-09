@@ -112,8 +112,8 @@ func (pr *PublicRoom) Init() tea.Cmd {
 	return nil
 }
 
-// advanceInput moves focus to the next input box.
-func (pr *PublicRoom) advanceInput() {
+// advanceInput moves focus to the next input box and returns the Focus command.
+func (pr *PublicRoom) advanceInput() tea.Cmd {
 	// Blur current
 	pr.inputs[pr.focusedInput].Blur()
 
@@ -136,7 +136,7 @@ func (pr *PublicRoom) advanceInput() {
 	}
 	pr.joinDisabled = !allFilled
 
-	_ = cmd
+	return cmd
 }
 
 // getCode returns the 5-character room code.
@@ -149,32 +149,32 @@ func (pr *PublicRoom) getCode() string {
 }
 
 // SetRoomCode is called when the server creates or joins a room.
-func (pr *PublicRoom) SetRoomCode(code string) {
+func (pr *PublicRoom) SetRoomCode(code string) tea.Cmd {
 	pr.roomCode = code
 	pr.inRoom = true
 	pr.joinDisabled = true
-	pr.clearInputs()
+	cmd := pr.clearInputs()
 	pr.generateQR()
+	return cmd
 }
 
 // SetJoinMode prepares the component for user to type a room code.
-func (pr *PublicRoom) SetJoinMode() {
+func (pr *PublicRoom) SetJoinMode() tea.Cmd {
 	pr.inRoom = false
 	pr.roomCode = ""
 	pr.qrString = ""
 	pr.joinDisabled = true
 	pr.focusedInput = 0
-	pr.clearInputs()
+	return pr.clearInputs()
 }
 
-// clearInputs resets all input boxes.
-func (pr *PublicRoom) clearInputs() {
+// clearInputs resets all input boxes and returns the Focus command.
+func (pr *PublicRoom) clearInputs() tea.Cmd {
 	for i := range pr.inputs {
 		pr.inputs[i].SetValue("")
 		pr.inputs[i].Blur()
 	}
-	cmd := pr.inputs[0].Focus()
-	_ = cmd
+	return pr.inputs[0].Focus()
 }
 
 // generateQR generates the QR code string for the current room code.
@@ -361,8 +361,11 @@ func (pr *PublicRoom) HandleMouseClick(x, y int) Action {
 	switch hit {
 	case 0: // CLOSE
 		return ActionClose{}
-	case 1: // LEAVE
-		return ActionLeaveRoom{}
+	case 1: // LEAVE or CREATE
+		if pr.inRoom {
+			return ActionLeaveRoom{}
+		}
+		return ActionCreateRoom{}
 	case 2: // JOIN
 		if !pr.joinDisabled {
 			return ActionJoinRoom{RoomCode: pr.getCode()}
@@ -381,28 +384,29 @@ func (pr *PublicRoom) ID() string {
 	return PublicRoomDialogID
 }
 
-// HandleMsg implements Dialog. It processes a tea.Msg and returns an Action.
+// HandleMsg implements Dialog. It processes a tea.Msg and returns an Action
+// plus an optional tea.Cmd (e.g. cursor blink from Focus).
 // Esc returns ActionClose. Button activations return ActionClose,
 // ActionLeaveRoom, or ActionJoinRoom.
-func (pr *PublicRoom) HandleMsg(msg tea.Msg) Action {
+func (pr *PublicRoom) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		pr.width = msg.Width
 		pr.height = msg.Height
-		return nil
+		return nil, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "esc" {
-			return ActionClose{}
+			return ActionClose{}, nil
 		}
 		return pr.handleKeyMsg(msg)
 	}
-	return nil
+	return nil, nil
 }
 
 // handleKeyMsg processes keyboard input and returns Actions.
-func (pr *PublicRoom) handleKeyMsg(msg tea.KeyPressMsg) Action {
+func (pr *PublicRoom) handleKeyMsg(msg tea.KeyPressMsg) (Action, tea.Cmd) {
 	if pr.inRoom {
-		return pr.handleRoomKeys(msg)
+		return pr.handleRoomKeys(msg), nil
 	}
 	return pr.handleJoinKeys(msg)
 }
@@ -419,12 +423,16 @@ func (pr *PublicRoom) handleRoomKeys(msg tea.KeyPressMsg) Action {
 			return ActionClose{}
 		case 1:
 			return ActionLeaveRoom{}
+		case 2:
+			if !pr.joinDisabled {
+				return ActionJoinRoom{RoomCode: pr.getCode()}
+			}
 		}
 	}
 	return nil
 }
 
-func (pr *PublicRoom) handleJoinKeys(msg tea.KeyPressMsg) Action {
+func (pr *PublicRoom) handleJoinKeys(msg tea.KeyPressMsg) (Action, tea.Cmd) {
 	switch msg.String() {
 	case "tab":
 		pr.focusedBtn = (pr.focusedBtn + 1) % 3
@@ -433,33 +441,42 @@ func (pr *PublicRoom) handleJoinKeys(msg tea.KeyPressMsg) Action {
 	case "enter":
 		switch pr.focusedBtn {
 		case 0:
-			return ActionClose{}
+			return ActionClose{}, nil
 		case 1:
-			return ActionLeaveRoom{}
+			return ActionCreateRoom{}, nil
 		case 2:
 			if !pr.joinDisabled {
-				return ActionJoinRoom{RoomCode: pr.getCode()}
+				return ActionJoinRoom{RoomCode: pr.getCode()}, nil
 			}
 		}
-		return nil
+		return nil, nil
 	}
 
 	// Character input for the focused textinput.
 	key := msg.Key()
 	if key.Text != "" {
 		pr.inputs[pr.focusedInput].SetValue(key.Text)
-		pr.advanceInput()
-		return nil
+		cmd := pr.advanceInput()
+		return nil, cmd
 	}
 
-	// Backspace.
-	if msg.String() == "backspace" && pr.focusedInput > 0 {
-		pr.focusedInput--
-		pr.inputs[pr.focusedInput].Focus()
-		return nil
+	// Backspace: clear current input value, then move focus back.
+	if msg.String() == "backspace" {
+		if pr.inputs[pr.focusedInput].Value() != "" {
+			pr.inputs[pr.focusedInput].SetValue("")
+			pr.joinDisabled = true
+		} else if pr.focusedInput > 0 {
+			pr.inputs[pr.focusedInput].Blur()
+			pr.focusedInput--
+			pr.inputs[pr.focusedInput].SetValue("")
+			cmd := pr.inputs[pr.focusedInput].Focus()
+			pr.joinDisabled = true
+			return nil, cmd
+		}
+		return nil, nil
 	}
 
-	return nil
+	return nil, nil
 }
 
 // Render implements Dialog. It renders the public room content for the given
@@ -470,18 +487,25 @@ func (pr *PublicRoom) Render(width, height int) string {
 	return pr.theme.boxStyle(DialogContentWidthWide).Render(pr.View())
 }
 
-// renderButtons renders the CLOSE / LEAVE / JOIN button row.
+// renderButtons renders the button row.
+// When in a room: CLOSE / LEAVE / JOIN
+// When not in a room: CLOSE / CREATE / JOIN
 func (pr *PublicRoom) renderButtons() string {
 	closeBtn := Button{Label: "CLOSE", Active: pr.focusedBtn == 0}
-	leaveBtn := Button{Label: "LEAVE", Active: pr.focusedBtn == 1}
 
-	joinLabel := "JOIN"
+	var middleBtn Button
+	if pr.inRoom {
+		middleBtn = Button{Label: "LEAVE", Active: pr.focusedBtn == 1}
+	} else {
+		middleBtn = Button{Label: "CREATE", Active: pr.focusedBtn == 1}
+	}
+
 	joinBtn := Button{
-		Label:    joinLabel,
+		Label:    "JOIN",
 		Active:   pr.focusedBtn == 2,
 		Disabled: pr.joinDisabled,
 	}
 
-	buttons := []Button{closeBtn, leaveBtn, joinBtn}
+	buttons := []Button{closeBtn, middleBtn, joinBtn}
 	return Buttons(buttons, pr.theme.Buttons, DialogContentWidthWide)
 }

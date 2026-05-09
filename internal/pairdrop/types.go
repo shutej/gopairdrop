@@ -323,8 +323,11 @@ type MessageTransferComplete struct {
 
 // Text carries a text message (base64-encoded UTF-8).
 type Text struct {
-	Type MessageType `json:"type"`
-	Text string      `json:"text"`
+	Type     MessageType `json:"type"`
+	To       string      `json:"to"`
+	RoomType string      `json:"roomType"`
+	RoomID   string      `json:"roomId"`
+	Text     string      `json:"text"`
 }
 
 // DisplayNameChanged broadcasts a new display name.

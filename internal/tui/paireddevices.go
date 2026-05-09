@@ -97,12 +97,12 @@ func (pd *PairedDevices) ID() string {
 
 // HandleMsg processes a message and returns an Action if one was triggered.
 // Returns nil when no action is needed.
-func (pd *PairedDevices) HandleMsg(msg tea.Msg) Action {
+func (pd *PairedDevices) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		return pd.handleKey(msg)
+		return pd.handleKey(msg), nil
 	}
-	return nil
+	return nil, nil
 }
 
 func (pd *PairedDevices) handleKey(msg tea.KeyPressMsg) Action {

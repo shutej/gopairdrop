@@ -60,11 +60,11 @@ func (ts *TextSend) ID() string {
 }
 
 // HandleMsg processes a tea.Msg and returns an Action (or nil).
-func (ts *TextSend) HandleMsg(msg tea.Msg) Action {
+func (ts *TextSend) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		if msg.String() == "esc" {
-			return ActionClose{}
+			return ActionClose{}, nil
 		}
 	}
 
@@ -88,16 +88,16 @@ func (ts *TextSend) HandleMsg(msg tea.Msg) Action {
 	if ts.form.State == huh.StateCompleted {
 		text := strings.TrimSpace(ts.text)
 		if ts.confirm && text != "" {
-			return ActionSendText{Text: text}
+			return ActionSendText{Text: text}, nil
 		}
-		return ActionClose{}
+		return ActionClose{}, nil
 	}
 
 	if ts.form.State == huh.StateAborted {
-		return ActionClose{}
+		return ActionClose{}, nil
 	}
 
-	return nil
+	return nil, nil
 }
 
 // Update forwards non-key messages to the huh form for internal state management.

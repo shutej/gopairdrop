@@ -161,29 +161,29 @@ func (dp *DevicePairing) ID() string {
 }
 
 // HandleMsg processes a tea.Msg and returns an Action (or nil).
-func (dp *DevicePairing) HandleMsg(msg tea.Msg) Action {
+func (dp *DevicePairing) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		dp.width = msg.Width
 		dp.height = msg.Height
 		if dp.mode == PairModeJoin {
-			return dp.handleJoinMsg(msg)
+			return dp.handleJoinMsg(msg), nil
 		}
-		return nil
+		return nil, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "esc" {
-			return ActionClose{}
+			return ActionClose{}, nil
 		}
 		if dp.mode == PairModeInitiate {
-			return dp.handleInitiateKey(msg)
+			return dp.handleInitiateKey(msg), nil
 		}
 	}
 
 	if dp.mode == PairModeJoin {
-		return dp.handleJoinMsg(msg)
+		return dp.handleJoinMsg(msg), nil
 	}
 
-	return nil
+	return nil, nil
 }
 
 // Update forwards non-key messages to internal models for state management.

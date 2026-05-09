@@ -62,7 +62,7 @@ func TestFilePicker_SelectionTracking(t *testing.T) {
 func TestFilePicker_EscCancel(t *testing.T) {
 	fp := NewFilePicker(DefaultTheme(), "p1", "Alice")
 
-	action := fp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := fp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose on esc, got %T", action)
 	}
@@ -72,7 +72,7 @@ func TestFilePicker_SendWithSelection(t *testing.T) {
 	fp := NewFilePicker(DefaultTheme(), "p1", "Alice")
 
 	// 's' with no selection should not return an action.
-	action := fp.HandleMsg(tea.KeyPressMsg{Code: 's'})
+	action, _ := fp.HandleMsg(tea.KeyPressMsg{Code: 's'})
 	if action != nil {
 		t.Error("expected no action with empty selection")
 	}
@@ -80,7 +80,7 @@ func TestFilePicker_SendWithSelection(t *testing.T) {
 	// 's' with selection should return ActionFileSelected.
 	fp.selected["/tmp/a.txt"] = true
 	fp.selected["/tmp/b.txt"] = true
-	action = fp.HandleMsg(tea.KeyPressMsg{Code: 's'})
+	action, _ = fp.HandleMsg(tea.KeyPressMsg{Code: 's'})
 	selected, ok := action.(ActionFileSelected)
 	if !ok {
 		t.Fatalf("expected ActionFileSelected, got %T", action)
@@ -95,7 +95,7 @@ func TestFilePicker_SendNoSelection(t *testing.T) {
 	fp.selected["/tmp/a.txt"] = true
 
 	// 's' should return ActionFileSelected.
-	action := fp.HandleMsg(tea.KeyPressMsg{Code: 's'})
+	action, _ := fp.HandleMsg(tea.KeyPressMsg{Code: 's'})
 	if _, ok := action.(ActionFileSelected); !ok {
 		t.Errorf("expected ActionFileSelected, got %T", action)
 	}

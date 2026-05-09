@@ -138,7 +138,7 @@ func (m *mockTransferClient) SendPartition(offset int64) error    { return nil }
 func (m *mockTransferClient) SendProgress(progress float64) error { return nil }
 func (m *mockTransferClient) SendFileTransferComplete() error     { return nil }
 func (m *mockTransferClient) SendMessageTransferComplete() error  { return nil }
-func (m *mockTransferClient) SendText(text string) error          { return nil }
+func (m *mockTransferClient) SendText(to, roomType, roomID, text string) error { return nil }
 func (m *mockTransferClient) SendWSChunk(to, roomType, roomID, chunk string) error {
 	return nil
 }
@@ -493,4 +493,32 @@ func (m *mockConnection) Send(data []byte) error {
 	copy(chunk, data)
 	m.chunks = append(m.chunks, chunk)
 	return nil
+}
+
+func TestSanitizeFilename(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"photo.jpg", "photo.jpg"},
+		{".bashrc", "bashrc"},
+		{".profile", "profile"},
+		{"..hidden", "hidden"},
+		{"...dots", "dots"},
+		{".", "download"},
+		{"..", "download"},
+		{"...", "download"},
+		{"", "download"},
+		{"normal.txt", "normal.txt"},
+		{".env", "env"},
+		{".ssh", "ssh"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			got := sanitizeFilename(tt.input)
+			if got != tt.want {
+				t.Errorf("sanitizeFilename(%q) = %q, want %q", tt.input, got, tt.want)
+			}
+		})
+	}
 }

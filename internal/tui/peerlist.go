@@ -28,8 +28,15 @@ func (p *PeerList) SetPeers(peers []Peer) {
 	p.selected = 0
 }
 
-// AddPeer appends a peer to the list.
+// AddPeer adds a peer to the list. If a peer with the same ID already
+// exists, it is updated in place instead of appending a duplicate.
 func (p *PeerList) AddPeer(peer Peer) {
+	for i, existing := range p.peers {
+		if existing.ID == peer.ID {
+			p.peers[i] = peer
+			return
+		}
+	}
 	p.peers = append(p.peers, peer)
 }
 

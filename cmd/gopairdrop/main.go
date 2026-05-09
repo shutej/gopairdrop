@@ -56,8 +56,9 @@ func main() {
 }
 
 // wireAppCallbacks sets callbacks on the App that call the PairDrop protocol.
-// Transfer-related callbacks (OnSendFiles, OnAcceptTransfer, OnRejectTransfer)
-// are wired in bridgeEvents where the TransferManager is available.
+// Transfer-related callbacks (OnSendFiles, OnSendText, OnAcceptTransfer,
+// OnRejectTransfer) are wired in bridgeEvents where the PeerManager and
+// TransferManager are available.
 func wireAppCallbacks(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger) {
 	app.OnCreateRoom = func() {
 		if err := client.CreatePublicRoom(); err != nil {
@@ -125,14 +126,6 @@ func wireAppCallbacks(app *tui.App, client *pairdrop.Client, store pairdrop.Pair
 		if err := client.SendDisplayNameChanged(name); err != nil {
 			logger.Warn("failed to change display name", "error", err)
 			app.AddMessage(tui.RoleError, "Failed to change display name: %v", err)
-		}
-	}
-	app.OnSendText = func(peerID string, text string) {
-		if err := client.SendText(text); err != nil {
-			logger.Warn("failed to send text", "error", err)
-			app.AddMessage(tui.RoleError, "Failed to send text: %v", err)
-		} else {
-			app.Send(tui.TextSentMsg{PeerID: peerID})
 		}
 	}
 }
@@ -279,6 +272,21 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 			PeerID: peerID,
 			Error:  "Transfer canceled",
 		})
+	}
+
+	app.OnSendText = func(peerID string, text string) {
+		roomType, roomID, ok := pm.GetPeerRouting(peerID)
+		if !ok {
+			logger.Warn("no WebRTC connection to peer for text", "peer", peerID)
+			app.AddMessage(tui.RoleError, "No connection to peer")
+			return
+		}
+		if err := client.SendText(peerID, roomType, roomID, text); err != nil {
+			logger.Warn("failed to send text", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to send text: %v", err)
+		} else {
+			app.Send(tui.TextSentMsg{PeerID: peerID})
+		}
 	}
 
 	// Consume ws-config to get ICE server configuration.
@@ -492,9 +500,17 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 			}
 
 		case prog := <-events.Progress:
-			_, _, _, _ = active.get()
+			peerID, _, files, _ := active.get()
+			var totalSize int64
+			for _, f := range files {
+				totalSize += f.Size
+			}
 			app.Send(tui.TransferProgressMsg{
-				Progress: prog.Progress,
+				PeerID:    peerID,
+				FileTotal: len(files),
+				Progress:  prog.Progress,
+				BytesDone: int64(prog.Progress * float64(totalSize)),
+				TotalSize: totalSize,
 			})
 
 		case <-events.FileTransferComplete:

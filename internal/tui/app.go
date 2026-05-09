@@ -149,7 +149,7 @@ main_switch:
 		a.helpFooter.SetWidth(msg.Width)
 		// Forward window size to overlay dialogs.
 		if a.overlay.HasDialogs() {
-			a.overlay.HandleMsg(msg)
+			_, _ = a.overlay.HandleMsg(msg)
 		}
 		if a.filePicker != nil {
 			a.filePicker, _ = a.filePicker.Update(msg)
@@ -172,14 +172,16 @@ main_switch:
 	case tea.KeyPressMsg:
 		// Delegate to overlay stack if any dialogs are open.
 		if a.overlay.HasDialogs() {
-			action := a.overlay.HandleMsg(msg)
-			return a.handleOverlayAction(action)
+			action, cmd := a.overlay.HandleMsg(msg)
+			app, actionCmd := a.handleOverlayAction(action)
+			return app, tea.Batch(cmd, actionCmd)
 		}
 		// Delegate to active component by state.
 		return a.handleKeyByState(msg)
 
 	case PublicRoomMsg:
-		return a.handlePublicRoomMsg(msg), a.msgReader()
+		app, cmd := a.handlePublicRoomMsg(msg)
+		return app, tea.Batch(cmd, a.msgReader())
 
 	case DisplayNameMsg:
 		a.statusLine.SetDisplayName(msg.DisplayName)
@@ -342,16 +344,18 @@ func (a *App) handleKeyByState(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 	switch a.state {
 	case StateFilePicker:
 		if a.filePicker != nil {
-			if action := a.filePicker.HandleMsg(msg); action != nil {
-				return a.handleFilePickerAction(action)
+			if action, cmd := a.filePicker.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handleFilePickerAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
 
 	case StateTransferRequest:
 		if a.transferRequest != nil {
-			if action := a.transferRequest.HandleMsg(msg); action != nil {
-				return a.handleTransferRequestAction(action)
+			if action, cmd := a.transferRequest.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handleTransferRequestAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
@@ -369,40 +373,45 @@ func (a *App) handleKeyByState(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 
 	case StateTransferComplete:
 		if a.transferComplete != nil {
-			if action := a.transferComplete.HandleMsg(msg); action != nil {
-				return a.handleTransferCompleteAction(action)
+			if action, cmd := a.transferComplete.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handleTransferCompleteAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
 
 	case StateTextSend:
 		if a.textSend != nil {
-			if action := a.textSend.HandleMsg(msg); action != nil {
-				return a.handleTextSendAction(action)
+			if action, cmd := a.textSend.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handleTextSendAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
 
 	case StateTextReceive:
 		if a.textReceive != nil {
-			if action := a.textReceive.HandleMsg(msg); action != nil {
-				return a.handleTextReceiveAction(action)
+			if action, cmd := a.textReceive.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handleTextReceiveAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
 
 	case StatePairing:
 		if a.devicePairing != nil {
-			if action := a.devicePairing.HandleMsg(msg); action != nil {
-				return a.handleDevicePairingAction(action)
+			if action, cmd := a.devicePairing.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handleDevicePairingAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
 
 	case StatePairedDevices:
 		if a.pairedDevices != nil {
-			if action := a.pairedDevices.HandleMsg(msg); action != nil {
-				return a.handlePairedDevicesAction(action)
+			if action, cmd := a.pairedDevices.HandleMsg(msg); action != nil {
+				app, actionCmd := a.handlePairedDevicesAction(action)
+				return app, tea.Batch(cmd, actionCmd)
 			}
 			return a, nil
 		}
@@ -431,7 +440,7 @@ func (a *App) handleChannelMsg(m tea.Msg) {
 	case PeersMsg:
 		a.peerList.SetPeers(msg.Peers)
 	case PublicRoomMsg:
-		a.handlePublicRoomMsg(msg)
+		_, _ = a.handlePublicRoomMsg(msg)
 	case addMessageMsg:
 		a.addMessage(msg.Role, msg.Format, msg.Args...)
 	}
@@ -479,7 +488,7 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 
 	case "j":
 		if !a.overlay.HasDialogs() {
-			a.showRoomPopover()
+			return a, a.showRoomPopover()
 		}
 		return a, nil
 
@@ -595,8 +604,7 @@ func (a *App) handleMousePeerList(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 		statusLine := a.viewStatusLine()
 		joinIdx := strings.Index(statusLine, "[JOIN...]")
 		if joinIdx >= 0 && msg.X >= joinIdx && msg.X < joinIdx+9 {
-			a.showRoomPopover()
-			return a, nil
+			return a, a.showRoomPopover()
 		}
 	}
 
@@ -918,17 +926,22 @@ func (a *App) handlePairingJoined(msg PairingJoinedMsg) (*App, tea.Cmd) {
 // --- Overlay helpers ---
 
 // showRoomPopover opens the public room popover via the overlay stack.
-func (a *App) showRoomPopover() {
+func (a *App) showRoomPopover() tea.Cmd {
 	if a.roomPopover == nil {
 		a.roomPopover = NewPublicRoom(a.theme)
 		a.roomPopover.RoomURL = a.RoomURLFunc
 	}
-	a.roomPopover.SetJoinMode()
-	// Restore room code if already in a room.
+	// Only reset to join mode if not already in a room.
+	// Calling SetJoinMode when already in a room clears input focus and text
+	// unnecessarily, since SetRoomCode would immediately overwrite the state.
+	var cmd tea.Cmd
 	if a.statusLine.PublicRoomCode() != "" {
-		a.roomPopover.SetRoomCode(a.statusLine.PublicRoomCode())
+		cmd = a.roomPopover.SetRoomCode(a.statusLine.PublicRoomCode())
+	} else {
+		cmd = a.roomPopover.SetJoinMode()
 	}
 	a.overlay.OpenDialog(a.roomPopover)
+	return cmd
 }
 
 // hideRoomPopover closes the public room popover from the overlay stack.
@@ -948,6 +961,10 @@ func (a *App) handleOverlayAction(action Action) (*App, tea.Cmd) {
 	switch msg := action.(type) {
 	case ActionClose:
 		a.overlay.CloseFrontDialog()
+	case ActionCreateRoom:
+		if a.OnCreateRoom != nil {
+			a.OnCreateRoom()
+		}
 	case ActionLeaveRoom:
 		a.overlay.CloseFrontDialog()
 		a.statusLine.SetRoomID("")
@@ -966,18 +983,19 @@ func (a *App) handleOverlayAction(action Action) (*App, tea.Cmd) {
 // --- Public API ---
 
 // handlePublicRoomMsg routes public room events from the client.
-func (a *App) handlePublicRoomMsg(msg PublicRoomMsg) *App {
+func (a *App) handlePublicRoomMsg(msg PublicRoomMsg) (*App, tea.Cmd) {
+	var cmds []tea.Cmd
 	if msg.RoomCreated != nil {
 		a.statusLine.SetRoomID(msg.RoomCreated.RoomCode)
 		if a.roomPopover != nil {
-			a.roomPopover.SetRoomCode(msg.RoomCreated.RoomCode)
+			cmds = append(cmds, a.roomPopover.SetRoomCode(msg.RoomCreated.RoomCode))
 		}
 		a.addMessage(RoleInfo, "Public room created: %s", msg.RoomCreated.RoomCode)
 	}
 	if msg.RoomJoined != nil {
 		a.statusLine.SetRoomID(msg.RoomJoined.RoomCode)
 		if a.roomPopover != nil {
-			a.roomPopover.SetRoomCode(msg.RoomJoined.RoomCode)
+			cmds = append(cmds, a.roomPopover.SetRoomCode(msg.RoomJoined.RoomCode))
 		}
 		a.addMessage(RoleInfo, "Joined room: %s", msg.RoomJoined.RoomCode)
 	}
@@ -988,7 +1006,7 @@ func (a *App) handlePublicRoomMsg(msg PublicRoomMsg) *App {
 	if msg.RoomIDInvalid != nil {
 		a.addMessage(RoleError, "Invalid room code: %s", msg.RoomIDInvalid.RoomCode)
 	}
-	return a
+	return a, tea.Batch(cmds...)
 }
 
 // AddPeer adds a discovered peer to the list.
@@ -1013,11 +1031,12 @@ func (a *App) SetConnectionStatus(status ConnectionStatus) {
 }
 
 // SetPublicRoomMode sets the public room mode via the overlay stack.
+// Called before the bubbletea runtime starts, so the Focus cmd is not needed.
 func (a *App) SetPublicRoomMode(mode PublicRoomMode, code string) {
 	a.publicRoomMode = mode
 	a.publicRoomCode = code
 	a.statusLine.SetRoomID(code)
-	a.showRoomPopover()
+	_ = a.showRoomPopover()
 }
 
 // Send sends a bubbletea message to the App.
@@ -1181,6 +1200,9 @@ func truncate(s string, max int) string {
 	runes := []rune(s)
 	if len(runes) <= max {
 		return s
+	}
+	if max < 4 {
+		return string(runes[:max])
 	}
 	return string(runes[:max-3]) + "..."
 }

@@ -26,7 +26,7 @@ func TestPairedDevices_Navigation(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), devices)
 
 	// Move down.
-	action := pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
 	if action != nil {
 		t.Error("expected no action on navigation")
 	}
@@ -53,7 +53,7 @@ func TestPairedDevices_ToggleAutoAccept(t *testing.T) {
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
 
-	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
 	toggle, ok := action.(ActionToggleAutoAccept)
 	if !ok {
 		t.Fatalf("expected ActionToggleAutoAccept, got %T", action)
@@ -78,7 +78,7 @@ func TestPairedDevices_Unpair(t *testing.T) {
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
 
-	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'd'})
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: 'd'})
 	unpair, ok := action.(ActionUnpair)
 	if !ok {
 		t.Fatalf("expected ActionUnpair, got %T", action)
@@ -91,7 +91,7 @@ func TestPairedDevices_Unpair(t *testing.T) {
 func TestPairedDevices_InitiatePairing(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), nil)
 
-	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'p'})
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: 'p'})
 	if _, ok := action.(ActionInitiatePairing); !ok {
 		t.Fatalf("expected ActionInitiatePairing, got %T", action)
 	}
@@ -100,7 +100,7 @@ func TestPairedDevices_InitiatePairing(t *testing.T) {
 func TestPairedDevices_Close(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), nil)
 
-	action := pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Fatalf("expected ActionClose, got %T", action)
 	}
@@ -160,7 +160,7 @@ func TestPairedDevices_SetDevices_ClampsSelection(t *testing.T) {
 	})
 
 	// 'a' on the selected device should return s1.
-	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
 	toggle, ok := action.(ActionToggleAutoAccept)
 	if !ok {
 		t.Fatalf("expected ActionToggleAutoAccept, got %T", action)
@@ -174,10 +174,12 @@ func TestPairedDevices_NoActionOnEmptyListActions(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), nil)
 
 	// 'a' and 'd' on empty list should return nil.
-	if action := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'}); action != nil {
+	action, _ := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
+	if action != nil {
 		t.Errorf("expected nil action for 'a' on empty list, got %T", action)
 	}
-	if action := pd.HandleMsg(tea.KeyPressMsg{Code: 'd'}); action != nil {
+	action, _ = pd.HandleMsg(tea.KeyPressMsg{Code: 'd'})
+	if action != nil {
 		t.Errorf("expected nil action for 'd' on empty list, got %T", action)
 	}
 }

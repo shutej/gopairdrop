@@ -312,6 +312,24 @@ func TestTruncate(t *testing.T) {
 	if !strings.HasSuffix(got, "...") {
 		t.Errorf("expected trailing ..., got %s", got)
 	}
+
+	// Edge cases: max < 4 should not panic and should hard-truncate.
+	if truncate("hello", 0) != "" {
+		t.Error("max=0 should return empty string")
+	}
+	if truncate("hello", 1) != "h" {
+		t.Errorf("max=1 should return first char, got %q", truncate("hello", 1))
+	}
+	if truncate("hello", 2) != "he" {
+		t.Errorf("max=2 should return first 2 chars, got %q", truncate("hello", 2))
+	}
+	if truncate("hello", 3) != "hel" {
+		t.Errorf("max=3 should return first 3 chars, got %q", truncate("hello", 3))
+	}
+	// max=4 should use ellipsis.
+	if truncate("hello", 4) != "h..." {
+		t.Errorf("max=4 should use ellipsis, got %q", truncate("hello", 4))
+	}
 }
 
 func TestSizeSuffix(t *testing.T) {

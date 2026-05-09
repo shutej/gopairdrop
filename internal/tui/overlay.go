@@ -50,6 +50,9 @@ type ActionToggleAutoAccept struct {
 	Enabled    bool
 }
 
+// ActionCreateRoom signals that the user wants to create a new public room.
+type ActionCreateRoom struct{}
+
 // ActionLeaveRoom signals that the user wants to leave the public room.
 type ActionLeaveRoom struct{}
 
@@ -65,9 +68,10 @@ type Dialog interface {
 	// CloseDialog and ContainsDialog.
 	ID() string
 
-	// HandleMsg processes a tea.Msg and returns an Action (or nil).
+	// HandleMsg processes a tea.Msg and returns an Action (or nil) plus an
+	// optional tea.Cmd that the runtime should execute (e.g. cursor blink).
 	// Only the front dialog receives messages.
-	HandleMsg(msg tea.Msg) Action
+	HandleMsg(msg tea.Msg) (Action, tea.Cmd)
 
 	// Render returns the dialog content string for the given viewport size.
 	// The Overlay wraps this with DrawCenter.
@@ -146,10 +150,10 @@ func (o *Overlay) FrontDialog() Dialog {
 }
 
 // HandleMsg routes the message to the front (topmost) dialog only.
-// Returns the Action from the front dialog, or nil if the stack is empty.
-func (o *Overlay) HandleMsg(msg tea.Msg) Action {
+// Returns the Action and tea.Cmd from the front dialog, or nil if the stack is empty.
+func (o *Overlay) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	if len(o.dialogs) == 0 {
-		return nil
+		return nil, nil
 	}
 	return o.dialogs[len(o.dialogs)-1].HandleMsg(msg)
 }

@@ -30,7 +30,7 @@ func TestTransferRequest_New(t *testing.T) {
 func TestTransferRequest_EscRejects(t *testing.T) {
 	tr := NewTransferRequest(DefaultTheme(), "Alice", nil, 0)
 
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionRejectTransfer); !ok {
 		t.Errorf("expected ActionRejectTransfer on esc, got %T", action)
 	}
@@ -41,7 +41,7 @@ func TestTransferRequest_AcceptViaY(t *testing.T) {
 	tr := NewTransferRequest(DefaultTheme(), "Alice", files, 100)
 
 	// Press 'y' to accept — huh Confirm handles this key directly.
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "y"})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "y"})
 	if _, ok := action.(ActionAcceptTransfer); !ok {
 		t.Errorf("expected ActionAcceptTransfer after pressing y, got %T", action)
 	}
@@ -52,7 +52,7 @@ func TestTransferRequest_RejectViaN(t *testing.T) {
 	tr := NewTransferRequest(DefaultTheme(), "Alice", files, 100)
 
 	// Press 'n' to reject.
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "n"})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "n"})
 	if _, ok := action.(ActionRejectTransfer); !ok {
 		t.Errorf("expected ActionRejectTransfer after pressing n, got %T", action)
 	}
@@ -63,7 +63,7 @@ func TestTransferRequest_AcceptViaEnter(t *testing.T) {
 	tr := NewTransferRequest(DefaultTheme(), "Alice", files, 100)
 
 	// Default value is true (accept), so pressing enter submits as accept.
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionAcceptTransfer); !ok {
 		t.Errorf("expected ActionAcceptTransfer when form completes with accept, got %T", action)
 	}
@@ -77,7 +77,7 @@ func TestTransferRequest_RejectViaToggleAndEnter(t *testing.T) {
 	tr.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "l"})
 
 	// Submit with enter.
-	action := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := tr.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionRejectTransfer); !ok {
 		t.Errorf("expected ActionRejectTransfer after toggling to reject and pressing enter, got %T", action)
 	}
@@ -127,7 +127,7 @@ func TestTransferRequest_RenderManyFiles(t *testing.T) {
 
 func TestTransferRequest_WindowSize(t *testing.T) {
 	tr := NewTransferRequest(DefaultTheme(), "Alice", nil, 0)
-	action := tr.HandleMsg(tea.WindowSizeMsg{Width: 100, Height: 50})
+	action, _ := tr.HandleMsg(tea.WindowSizeMsg{Width: 100, Height: 50})
 	if action != nil {
 		t.Errorf("expected nil action for window size, got %T", action)
 	}

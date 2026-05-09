@@ -73,12 +73,12 @@ func (fp *FilePicker) ID() string {
 }
 
 // HandleMsg processes a tea.Msg and returns an Action (or nil).
-func (fp *FilePicker) HandleMsg(msg tea.Msg) Action {
+func (fp *FilePicker) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
-		return fp.handleKey(msg)
+		return fp.handleKey(msg), nil
 	}
-	return nil
+	return nil, nil
 }
 
 // Update handles non-key messages for the FilePicker (window size, readDirMsg).

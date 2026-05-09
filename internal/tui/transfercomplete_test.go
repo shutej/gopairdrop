@@ -43,7 +43,7 @@ func TestTransferComplete_New(t *testing.T) {
 func TestTransferComplete_EscReturnsCloseAction(t *testing.T) {
 	tc := initTC(DirRecv, "Alice", []FileInfo{{Name: "test.zip", Size: 1024}}, "/tmp")
 
-	action := tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -53,7 +53,7 @@ func TestTransferComplete_EnterCloseReturnsCloseAction(t *testing.T) {
 	// Default selection is "Close" (first option), so Enter should return ActionClose.
 	tc := initTC(DirSend, "Bob", []FileInfo{{Name: "test.zip", Size: 1024}}, "")
 
-	action := tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -66,7 +66,7 @@ func TestTransferComplete_SelectOpenFolderReturnsOpenDirAction(t *testing.T) {
 	tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
 
 	// Press enter to select it.
-	action := tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	action, _ := tc.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
 	openDir, ok := action.(ActionOpenDir)
 	if !ok {
 		t.Fatalf("expected ActionOpenDir, got %T", action)

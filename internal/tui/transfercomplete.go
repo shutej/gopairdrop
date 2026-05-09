@@ -60,20 +60,22 @@ func (tc *TransferComplete) ID() string {
 }
 
 // HandleMsg processes a tea.Msg and returns an Action (or nil).
-func (tc *TransferComplete) HandleMsg(msg tea.Msg) Action {
+func (tc *TransferComplete) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		tc.form.WithWidth(msg.Width)
 		tc.form.WithHeight(msg.Height)
-		return nil
+		return nil, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "esc" {
-			return ActionClose{}
+			return ActionClose{}, nil
 		}
 	}
 
 	model, cmd := tc.form.Update(msg)
-	tc.form = model.(*huh.Form)
+	if f, ok := model.(*huh.Form); ok {
+		tc.form = f
+	}
 
 	// The huh form may need multiple Update rounds to complete (e.g. Enter
 	// triggers nextFieldMsg which must be processed). Drain internal commands
@@ -81,20 +83,24 @@ func (tc *TransferComplete) HandleMsg(msg tea.Msg) Action {
 	for cmd != nil && tc.form.State != huh.StateCompleted {
 		next := cmd()
 		model, cmd = tc.form.Update(next)
-		tc.form = model.(*huh.Form)
+		if f, ok := model.(*huh.Form); ok {
+			tc.form = f
+		}
 	}
 
 	if tc.form.State == huh.StateCompleted {
-		return tc.resolveAction()
+		return tc.resolveAction(), nil
 	}
 
-	return nil
+	return nil, nil
 }
 
 // Update forwards non-key messages to the huh form for internal state management.
 func (tc *TransferComplete) Update(msg tea.Msg) (*TransferComplete, tea.Cmd) {
 	model, cmd := tc.form.Update(msg)
-	tc.form = model.(*huh.Form)
+	if f, ok := model.(*huh.Form); ok {
+		tc.form = f
+	}
 	return tc, cmd
 }
 

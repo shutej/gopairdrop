@@ -586,20 +586,48 @@ func TestRoundTrip_PublicRoomCreated(t *testing.T) {
 	}
 }
 
-func TestComputePeerIDHash(t *testing.T) {
-	hash := computePeerIDHash("test-peer-id")
-	if hash == "" {
-		t.Error("expected non-empty hash")
+func TestDispatchDisplayName_UpdatesPeerIDAndHash(t *testing.T) {
+	events := defaultEvents()
+	c := &Client{events: events}
+	c.peerID = "original-id"
+	c.peerHash = ""
+
+	// Simulate server sending display-name with its authoritative peer ID and hash.
+	c.dispatch(&DisplayName{
+		Type:        MessageDisplayName,
+		DisplayName: "Test User",
+		DeviceName:  "MacBook",
+		PeerID:      "server-assigned-id",
+		PeerIDHash:  "server-computed-hash",
+	})
+
+	if c.PeerID() != "server-assigned-id" {
+		t.Errorf("expected peer ID 'server-assigned-id', got %q", c.PeerID())
 	}
-	if len(hash) != 128 {
-		t.Errorf("expected SHA3-512 hash length 128, got %d", len(hash))
+	if c.PeerIDHash() != "server-computed-hash" {
+		t.Errorf("expected peer hash 'server-computed-hash', got %q", c.PeerIDHash())
 	}
-	hash2 := computePeerIDHash("test-peer-id")
-	if hash != hash2 {
-		t.Error("same input should produce same hash")
+}
+
+func TestDispatchDisplayName_KeepsOriginalWhenEmpty(t *testing.T) {
+	events := defaultEvents()
+	c := &Client{events: events}
+	c.peerID = "original-id"
+	c.peerHash = "original-hash"
+
+	// Empty fields should not overwrite existing values.
+	c.dispatch(&DisplayName{
+		Type:        MessageDisplayName,
+		DisplayName: "Test User",
+		DeviceName:  "MacBook",
+		PeerID:      "",
+		PeerIDHash:  "",
+	})
+
+	if c.PeerID() != "original-id" {
+		t.Errorf("expected peer ID 'original-id', got %q", c.PeerID())
 	}
-	hash3 := computePeerIDHash("different-peer-id")
-	if hash == hash3 {
-		t.Error("different input should produce different hash")
+	if c.PeerIDHash() != "original-hash" {
+		t.Errorf("expected peer hash 'original-hash', got %q", c.PeerIDHash())
 	}
 }

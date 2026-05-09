@@ -84,15 +84,15 @@ func (tr *TransferRequest) ID() string {
 }
 
 // HandleMsg processes a tea.Msg and returns an Action (or nil).
-func (tr *TransferRequest) HandleMsg(msg tea.Msg) Action {
+func (tr *TransferRequest) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		tr.width = msg.Width
 		tr.height = msg.Height
-		return nil
+		return nil, nil
 	case tea.KeyPressMsg:
 		if msg.String() == "esc" {
-			return ActionRejectTransfer{}
+			return ActionRejectTransfer{}, nil
 		}
 	}
 
@@ -115,15 +115,15 @@ func (tr *TransferRequest) HandleMsg(msg tea.Msg) Action {
 
 	if tr.form.State == huh.StateCompleted {
 		if tr.accepted {
-			return ActionAcceptTransfer{}
+			return ActionAcceptTransfer{}, nil
 		}
-		return ActionRejectTransfer{}
+		return ActionRejectTransfer{}, nil
 	}
 	if tr.form.State == huh.StateAborted {
-		return ActionRejectTransfer{}
+		return ActionRejectTransfer{}, nil
 	}
 
-	return nil
+	return nil, nil
 }
 
 // Update forwards non-key messages to the huh form for internal state management.

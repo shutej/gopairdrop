@@ -60,18 +60,18 @@ func (tr *TextReceive) ID() string {
 }
 
 // HandleMsg processes a tea.Msg and returns an Action (or nil).
-func (tr *TextReceive) HandleMsg(msg tea.Msg) Action {
+func (tr *TextReceive) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		tr.width = msg.Width
 		tr.height = msg.Height
 		tr.viewport.SetWidth(min(msg.Width-8, 42))
 		tr.viewport.SetHeight(min(msg.Height-10, 8))
-		return nil
+		return nil, nil
 	case tea.KeyPressMsg:
-		return tr.handleKey(msg)
+		return tr.handleKey(msg), nil
 	}
-	return nil
+	return nil, nil
 }
 
 func (tr *TextReceive) handleKey(msg tea.KeyPressMsg) Action {

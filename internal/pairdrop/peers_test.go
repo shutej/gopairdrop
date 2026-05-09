@@ -115,6 +115,47 @@ func TestPeerManager_GetPeerConn_Nonexistent(t *testing.T) {
 	}
 }
 
+func TestPeerManager_ConcurrentConnectAndSignal(t *testing.T) {
+	mock := &mockSignalingClient{}
+	pm := NewPeerManager(mock, quietLogger())
+
+	const peerID = "race-peer"
+	const goroutines = 10
+
+	// Launch many concurrent ConnectToPeer and HandleSignal calls for the
+	// same peerID. Before the sentinel fix, this could create duplicate
+	// connections with the first one leaking.
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for i := 0; i < goroutines; i++ {
+		go func(i int) {
+			defer wg.Done()
+			if i%2 == 0 {
+				pm.ConnectToPeer(peerID, "ip", "room-1")
+			} else {
+				pm.HandleSignal(Signal{
+					Sender:   &PeerInfo{ID: peerID},
+					RoomType: "ip",
+					RoomID:   "room-1",
+				})
+			}
+		}(i)
+	}
+	wg.Wait()
+
+	// Exactly one peer entry should exist.
+	ids := pm.PeerIDs()
+	if len(ids) != 1 {
+		t.Fatalf("expected 1 peer after concurrent ops, got %d", len(ids))
+	}
+	if ids[0] != peerID {
+		t.Errorf("expected peer ID %q, got %q", peerID, ids[0])
+	}
+
+	// Close should not panic or leak.
+	pm.Close()
+}
+
 func TestRTCConfigFromWSConfig(t *testing.T) {
 	ws := WSConfig{
 		WSConfig: WSConfigDetails{

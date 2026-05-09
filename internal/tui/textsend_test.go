@@ -41,7 +41,7 @@ func TestTextSend_EscProducesActionClose(t *testing.T) {
 	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
 	ts.Init()
 
-	action := ts.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	action, _ := ts.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -53,7 +53,7 @@ func TestTextSend_SubmitWithConfirmProducesActionSendText(t *testing.T) {
 	ts.confirm = true
 	ts.form.State = huh.StateCompleted
 
-	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	sendText, ok := action.(ActionSendText)
 	if !ok {
 		t.Fatalf("expected ActionSendText, got %T", action)
@@ -69,7 +69,7 @@ func TestTextSend_SubmitWithCancelProducesActionClose(t *testing.T) {
 	ts.confirm = false
 	ts.form.State = huh.StateCompleted
 
-	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -79,7 +79,7 @@ func TestTextSend_AbortProducesActionClose(t *testing.T) {
 	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
 	ts.form.State = huh.StateAborted
 
-	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose, got %T", action)
 	}
@@ -91,7 +91,7 @@ func TestTextSend_EmptyTextSubmitProducesActionClose(t *testing.T) {
 	ts.confirm = true
 	ts.form.State = huh.StateCompleted
 
-	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if _, ok := action.(ActionClose); !ok {
 		t.Errorf("expected ActionClose for empty text, got %T", action)
 	}
@@ -102,7 +102,7 @@ func TestTextSend_FormNotCompletedReturnsNoAction(t *testing.T) {
 	ts.Init()
 
 	// Send a window size message (non-key, non-terminal state).
-	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	action, _ := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if action != nil {
 		t.Errorf("expected nil action while form is in normal state, got %T", action)
 	}
