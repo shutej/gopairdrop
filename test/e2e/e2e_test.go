@@ -604,16 +604,97 @@ Type "q"
 }
 
 // --------------------------------------------------------------------------
-// Tests excluded from VHS suite (require huh textarea interaction):
-//
-// - TextMessage: VHS Type command cannot interact with huh v2 textarea
-//   components (characters are dropped). Text message sending requires
-//   typing into a huh textarea to compose the message.
-//
-// Text receiving is covered indirectly by the data channel routing:
-// if file transfer works over WebRTC, text messages use the same
-// sendControl() path and will also work.
+// Test: Text Message
 // --------------------------------------------------------------------------
+
+// TestE2E_TextMessage verifies the full text messaging flow over WebRTC:
+// Node A selects a peer, presses 't' to open the text send dialog, types a
+// message, submits it, and sees "Text sent". Node B receives the incoming
+// text dialog showing "Message from" with the sent text visible.
+//
+// This test validates that text messages are correctly sent via the WebRTC
+// data channel using sendControl(), and that the huh textarea in the
+// TextSend dialog properly accepts typed input.
+//
+// Events tested: SendText, TextReceived (via data channel)
+func TestE2E_TextMessage(t *testing.T) {
+	outputDir := ensureOutputDir(t)
+
+	// Log files for debugging.
+	logA := filepath.Join(outputDir, "text_message_nodeA.log")
+	logB := filepath.Join(outputDir, "text_message_nodeB.log")
+
+	testMessage := "Hello from E2E test"
+
+	// Node A: sender. Discovers peer, presses 't' to open text send dialog,
+	// types message, presses Tab to move to confirm, then Enter to send.
+	tapeA := generateTape(
+		filepath.Join(outputDir, "text_message_nodeA.gif"),
+		"120s",
+		fmt.Sprintf(`Type "GOPAIRDROP_DEBUG=1 GOPAIRDROP_LOGFILE=%s %s"
+Enter
+Wait+Screen@30s /Visible/
+Wait+Screen@60s /IP/
+Sleep 3s
+
+# Press 't' to open text send dialog.
+Type "t"
+Sleep 3s
+
+# Type the message into the huh textarea.
+Type "%s"
+Sleep 2s
+
+# Press Tab to move to the Confirm field.
+Tab
+Sleep 1s
+
+# Press Enter to submit (send the text).
+Enter
+Sleep 2s
+
+# Wait for "Text sent" toast.
+Wait+Screen@30s /Text sent/
+Sleep 3s
+Type "q"
+`, logA, binaryPath, testMessage),
+	)
+
+	// Node B: receiver. Waits for the incoming text message dialog.
+	tapeB := generateTape(
+		filepath.Join(outputDir, "text_message_nodeB.gif"),
+		"120s",
+		fmt.Sprintf(`Sleep 3s
+Type "GOPAIRDROP_DEBUG=1 GOPAIRDROP_LOGFILE=%s %s"
+Enter
+Wait+Screen@30s /Visible/
+Wait+Screen@60s /IP/
+
+# Wait for the incoming text message dialog.
+Wait+Screen@60s /Message from/
+Sleep 2s
+
+# Verify the message text is visible.
+Wait+Screen@15s /%s/
+Sleep 3s
+
+# Close the dialog.
+Escape
+Sleep 2s
+Type "q"
+`, logB, binaryPath, testMessage),
+	)
+
+	if err := runTwoTapes(t, "text_message", tapeA, tapeB); err != nil {
+		// Dump log files for debugging.
+		for _, lf := range []string{logA, logB} {
+			if data, readErr := os.ReadFile(lf); readErr == nil {
+				t.Logf("Log file %s:\n%s", filepath.Base(lf), string(data))
+			}
+		}
+		t.Fatalf("text message test failed: %v", err)
+	}
+}
 
 // --------------------------------------------------------------------------
 // Test: Public Room

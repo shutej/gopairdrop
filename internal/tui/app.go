@@ -334,8 +334,11 @@ main_switch:
 			}
 		case StateTextSend:
 			if a.textSend != nil {
-				var cmd tea.Cmd
-				a.textSend, cmd = a.textSend.Update(msg)
+				action, cmd := a.textSend.HandleMsg(msg)
+				if action != nil {
+					app, actionCmd := a.handleTextSendAction(action)
+					return app, tea.Batch(cmd, actionCmd)
+				}
 				return a, cmd
 			}
 		case StatePairing:
@@ -393,11 +396,12 @@ func (a *App) handleKeyByState(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 
 	case StateTextSend:
 		if a.textSend != nil {
-			if action, cmd := a.textSend.HandleMsg(msg); action != nil {
+			action, cmd := a.textSend.HandleMsg(msg)
+			if action != nil {
 				app, actionCmd := a.handleTextSendAction(action)
 				return app, tea.Batch(cmd, actionCmd)
 			}
-			return a, nil
+			return a, cmd
 		}
 
 	case StateTextReceive:

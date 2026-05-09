@@ -3,6 +3,7 @@ package transfer
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -251,10 +252,11 @@ func (tm *TransferManager) SendFiles(peerID string, filePaths []string) error {
 }
 
 // SendText sends a text message to a peer via the data channel.
+// The text is base64-encoded to match the PairDrop protocol format.
 func (tm *TransferManager) SendText(peerID, text string) error {
 	return tm.sendControl(pairdrop.Text{
 		Type: pairdrop.MessageText,
-		Text: text,
+		Text: base64.StdEncoding.EncodeToString([]byte(text)),
 	})
 }
 

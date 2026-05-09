@@ -117,3 +117,40 @@ func TestTextSend_SubmitCmdIsNil(t *testing.T) {
 		t.Error("CancelCmd should be nil to prevent bubbletea quit")
 	}
 }
+
+// TestTextSend_TextareaAcceptsInput verifies that after Init and processing
+// internal commands, the textarea accepts typed characters.
+func TestTextSend_TextareaAcceptsInput(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+
+	// Initialize the form — this returns a cmd that produces internal messages.
+	cmd := ts.Init()
+
+	// Drain all commands through the form, simulating the Bubbletea runtime.
+	for cmd != nil {
+		msg := cmd()
+		if msg == nil {
+			break
+		}
+		_, cmd = ts.HandleMsg(msg)
+	}
+
+	// Give it a window size so it can render.
+	_, cmd = ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for cmd != nil {
+		msg := cmd()
+		if msg == nil {
+			break
+		}
+		_, cmd = ts.HandleMsg(msg)
+	}
+
+	// Now type "Hi" into the textarea.
+	_, _ = ts.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "H"})
+	// Don't drain cmd here — it's a cursor blink timer.
+	_, _ = ts.HandleMsg(tea.KeyPressMsg{Code: -1, Text: "i"})
+
+	if !strings.Contains(ts.text, "Hi") {
+		t.Errorf("expected textarea to contain 'Hi', got %q", ts.text)
+	}
+}

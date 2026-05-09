@@ -27,6 +27,7 @@ func NewTextSend(theme Theme, peerID, peerName string) *TextSend {
 		theme:    theme,
 		peerName: peerName,
 		peerID:   peerID,
+		confirm:  true,
 	}
 	ts.form = huh.NewForm(
 		huh.NewGroup(
@@ -73,31 +74,19 @@ func (ts *TextSend) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 		ts.form = f
 	}
 
-	// Drain internal huh commands.
-	for cmd != nil && ts.form.State != huh.StateCompleted && ts.form.State != huh.StateAborted {
-		next := cmd()
-		if next == nil {
-			break
-		}
-		m, cmd = ts.form.Update(next)
-		if f, ok := m.(*huh.Form); ok {
-			ts.form = f
-		}
-	}
-
 	if ts.form.State == huh.StateCompleted {
 		text := strings.TrimSpace(ts.text)
 		if ts.confirm && text != "" {
-			return ActionSendText{Text: text}, nil
+			return ActionSendText{Text: text}, cmd
 		}
-		return ActionClose{}, nil
+		return ActionClose{}, cmd
 	}
 
 	if ts.form.State == huh.StateAborted {
-		return ActionClose{}, nil
+		return ActionClose{}, cmd
 	}
 
-	return nil, nil
+	return nil, cmd
 }
 
 // Update forwards non-key messages to the huh form for internal state management.

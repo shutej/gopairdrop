@@ -310,7 +310,9 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 			return
 		}
 		app.Send(tui.TextReceivedMsg{
-			Text: string(decoded),
+			PeerID:   peerID,
+			PeerName: resolveName(peerID),
+			Text:     string(decoded),
 		})
 	})
 
