@@ -2,160 +2,181 @@ package tui
 
 import (
 	"fmt"
+	"io"
 
+	"charm.land/bubbles/v2/list"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-// PairedDevices manages the list of paired devices.
-type PairedDevices struct {
-	theme    Theme
-	devices  []PairedDevice
-	selected int
-	focusBtn int // 0=close, 1=unpair, 2=pair new
-	width    int
-	height   int
-
-	OnClose            func()
-	OnUnpair           func(roomSecret string)
-	OnToggleAutoAccept func(roomSecret string, enabled bool)
-	OnPairNew          func()
+// pairedDeviceItem wraps a PairedDevice for use with bubbles/v2/list.
+type pairedDeviceItem struct {
+	device PairedDevice
 }
+
+func (i pairedDeviceItem) FilterValue() string {
+	return i.device.DisplayName + " " + i.device.DeviceName
+}
+
+// pairedDeviceDelegate renders individual paired device items.
+type pairedDeviceDelegate struct {
+	theme Theme
+}
+
+func (d pairedDeviceDelegate) Height() int  { return 1 }
+func (d pairedDeviceDelegate) Spacing() int { return 0 }
+
+func (d pairedDeviceDelegate) Update(_ tea.Msg, _ *list.Model) tea.Cmd { return nil }
+
+func (d pairedDeviceDelegate) Render(w io.Writer, m list.Model, index int, item list.Item) {
+	di, ok := item.(pairedDeviceItem)
+	if !ok {
+		return
+	}
+
+	prefix := "  "
+	if index == m.Index() {
+		prefix = "▸ "
+	}
+
+	name := fmt.Sprintf("%s%s (%s)", prefix, truncate(di.device.DisplayName, 20), truncate(di.device.DeviceName, 12))
+	if di.device.AutoAccept {
+		autoStyle := lipgloss.NewStyle().Foreground(d.theme.Success)
+		name += "  " + autoStyle.Render("[Auto-accept]")
+	}
+
+	fmt.Fprint(w, name)
+}
+
+// PairedDevices manages the list of paired devices using bubbles/v2/list.
+type PairedDevices struct {
+	list  list.Model
+	theme Theme
+}
+
+const pairedDevicesContentWidth = 48
+
+// PairedDevicesDialogID is the unique identifier for PairedDevices dialogs.
+const PairedDevicesDialogID = "paired-devices"
 
 // NewPairedDevices creates a new PairedDevices component.
 func NewPairedDevices(theme Theme, devices []PairedDevice) *PairedDevices {
+	items := devicesToItems(devices)
+	delegate := pairedDeviceDelegate{theme: theme}
+
+	l := list.New(items, delegate, pairedDevicesContentWidth, 10)
+	l.Title = "Paired Devices"
+	l.SetShowStatusBar(false)
+	l.SetShowHelp(false)
+	l.SetFilteringEnabled(false)
+	l.SetShowPagination(false)
+	l.DisableQuitKeybindings()
+	l.Styles.TitleBar = lipgloss.NewStyle()
+	l.Styles.Title = lipgloss.NewStyle().Bold(true)
+
 	return &PairedDevices{
-		theme:   theme,
-		devices: devices,
+		list:  l,
+		theme: theme,
 	}
 }
 
-// Update handles messages for PairedDevices.
-func (pd *PairedDevices) Update(msg tea.Msg) (*PairedDevices, tea.Cmd) {
+// SetDevices updates the device list, clamping the selection if needed.
+func (pd *PairedDevices) SetDevices(devices []PairedDevice) {
+	pd.list.SetItems(devicesToItems(devices))
+	if len(devices) == 0 {
+		pd.list.ResetSelected()
+	} else if pd.list.Index() >= len(devices) {
+		pd.list.Select(len(devices) - 1)
+	}
+}
+
+// ID implements Dialog.
+func (pd *PairedDevices) ID() string {
+	return PairedDevicesDialogID
+}
+
+// HandleMsg processes a message and returns an Action if one was triggered.
+// Returns nil when no action is needed.
+func (pd *PairedDevices) HandleMsg(msg tea.Msg) Action {
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		pd.width = msg.Width
-		pd.height = msg.Height
-		return pd, nil
 	case tea.KeyPressMsg:
 		return pd.handleKey(msg)
 	}
-	return pd, nil
+	return nil
 }
 
-func (pd *PairedDevices) handleKey(msg tea.KeyPressMsg) (*PairedDevices, tea.Cmd) {
+func (pd *PairedDevices) handleKey(msg tea.KeyPressMsg) Action {
 	switch msg.String() {
-	case "up":
-		if pd.selected > 0 {
-			pd.selected--
-		}
-	case "down":
-		if pd.selected < len(pd.devices)-1 {
-			pd.selected++
-		}
 	case "a":
-		if pd.selected < len(pd.devices) {
-			d := pd.devices[pd.selected]
-			pd.devices[pd.selected].AutoAccept = !d.AutoAccept
-			if pd.OnToggleAutoAccept != nil {
-				pd.OnToggleAutoAccept(d.RoomSecret, pd.devices[pd.selected].AutoAccept)
+		if item, ok := pd.selectedDevice(); ok {
+			newAutoAccept := !item.device.AutoAccept
+			item.device.AutoAccept = newAutoAccept
+			pd.list.SetItem(pd.list.Index(), item)
+			return ActionToggleAutoAccept{
+				RoomSecret: item.device.RoomSecret,
+				Enabled:    newAutoAccept,
 			}
 		}
 	case "d":
-		if pd.selected < len(pd.devices) && pd.OnUnpair != nil {
-			pd.OnUnpair(pd.devices[pd.selected].RoomSecret)
+		if item, ok := pd.selectedDevice(); ok {
+			return ActionUnpair{RoomSecret: item.device.RoomSecret}
 		}
-	case "tab":
-		pd.focusBtn = (pd.focusBtn + 1) % 3
-	case "shift+tab":
-		pd.focusBtn = (pd.focusBtn + 2) % 3
-	case "enter":
-		switch pd.focusBtn {
-		case 0:
-			if pd.OnClose != nil {
-				pd.OnClose()
-			}
-		case 1:
-			if pd.selected < len(pd.devices) && pd.OnUnpair != nil {
-				pd.OnUnpair(pd.devices[pd.selected].RoomSecret)
-			}
-		case 2:
-			if pd.OnPairNew != nil {
-				pd.OnPairNew()
-			}
-		}
+	case "p":
+		return ActionInitiatePairing{}
 	case "esc":
-		if pd.OnClose != nil {
-			pd.OnClose()
+		return ActionClose{}
+	default:
+		// Delegate navigation keys (up/down/pgup/pgdn/home/end) to the list.
+		pd.list, _ = pd.list.Update(msg)
+	}
+	return nil
+}
+
+// Render renders the PairedDevices list.
+func (pd *PairedDevices) Render(width, height int) string {
+	if len(pd.list.Items()) == 0 {
+		return pd.renderEmpty()
+	}
+
+	// Title (1 line) + gap (1 line) from list component chrome.
+	listHeight := len(pd.list.Items()) + 2
+	pd.list.SetSize(pairedDevicesContentWidth, listHeight)
+
+	return pd.theme.boxStyle(pairedDevicesContentWidth).Render(pd.list.View())
+}
+
+func (pd *PairedDevices) renderEmpty() string {
+	title := lipgloss.NewStyle().Bold(true).Render("Paired Devices")
+	body := title + "\n\nNo paired devices.\nPress 'p' to pair a new device."
+	return pd.theme.boxStyle(pairedDevicesContentWidth).Render(body)
+}
+
+// selectedDevice returns the currently selected device item, if any.
+func (pd *PairedDevices) selectedDevice() (pairedDeviceItem, bool) {
+	item := pd.list.SelectedItem()
+	if item == nil {
+		return pairedDeviceItem{}, false
+	}
+	di, ok := item.(pairedDeviceItem)
+	return di, ok
+}
+
+// Devices returns the current list of paired devices.
+func (pd *PairedDevices) Devices() []PairedDevice {
+	items := pd.list.Items()
+	devices := make([]PairedDevice, len(items))
+	for i, item := range items {
+		if di, ok := item.(pairedDeviceItem); ok {
+			devices[i] = di.device
 		}
 	}
-	return pd, nil
+	return devices
 }
 
-// SetDevices updates the device list.
-func (pd *PairedDevices) SetDevices(devices []PairedDevice) {
-	pd.devices = devices
-	if pd.selected >= len(devices) {
-		pd.selected = max(0, len(devices)-1)
+func devicesToItems(devices []PairedDevice) []list.Item {
+	items := make([]list.Item, len(devices))
+	for i, d := range devices {
+		items[i] = pairedDeviceItem{device: d}
 	}
-}
-
-// View renders the PairedDevices list.
-func (pd *PairedDevices) View() string {
-	const contentWidth = 48
-
-	autoStyle := lipgloss.NewStyle().Foreground(pd.theme.Success)
-
-	var sb fmt.Stringer = &contentBuilder{}
-	b := sb.(*contentBuilder)
-
-	b.line(lipgloss.NewStyle().Bold(true).Render("Paired Devices"))
-	b.line("")
-
-	if len(pd.devices) == 0 {
-		b.line("No paired devices.")
-		b.line("Press 'p' or PAIR to pair a new device.")
-	} else {
-		for i, d := range pd.devices {
-			prefix := "  "
-			if i == pd.selected {
-				prefix = "▸ "
-			}
-			name := fmt.Sprintf("%s%s (%s)", prefix, truncate(d.DisplayName, 20), truncate(d.DeviceName, 12))
-			if d.AutoAccept {
-				name += "  " + autoStyle.Render("[Auto-accept]")
-			}
-			b.line(name)
-		}
-	}
-
-	b.line("")
-
-	// Buttons
-	closeBtn := Button{Label: "CLOSE", Active: pd.focusBtn == 0}
-	unpairBtn := Button{Label: "UNPAIR", Active: pd.focusBtn == 1, Disabled: len(pd.devices) == 0}
-	pairBtn := Button{Label: "PAIR", Active: pd.focusBtn == 2}
-	b.line(Buttons([]Button{closeBtn, unpairBtn, pairBtn}, pd.theme.Buttons, contentWidth-2))
-
-	return pd.theme.boxStyle(contentWidth).Render(b.String())
-}
-
-// contentBuilder is a simple string accumulator for dialog content.
-type contentBuilder struct {
-	lines []string
-}
-
-func (cb *contentBuilder) line(s string) {
-	cb.lines = append(cb.lines, s)
-}
-
-func (cb *contentBuilder) String() string {
-	result := ""
-	for i, l := range cb.lines {
-		if i > 0 {
-			result += "\n"
-		}
-		result += l
-	}
-	return result
+	return items
 }

@@ -12,8 +12,8 @@ func TestPairedDevices_New(t *testing.T) {
 		{DisplayName: "Alice", DeviceName: "MacBook", RoomSecret: "s1"},
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
-	if len(pd.devices) != 1 {
-		t.Errorf("expected 1 device, got %d", len(pd.devices))
+	if got := len(pd.Devices()); got != 1 {
+		t.Errorf("expected 1 device, got %d", got)
 	}
 }
 
@@ -25,24 +25,25 @@ func TestPairedDevices_Navigation(t *testing.T) {
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
 
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if pd.selected != 1 {
-		t.Errorf("expected selected 1, got %d", pd.selected)
+	// Move down.
+	action := pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+	if action != nil {
+		t.Error("expected no action on navigation")
+	}
+	if item, ok := pd.selectedDevice(); !ok || item.device.RoomSecret != "s2" {
+		t.Errorf("expected selected s2 after down")
 	}
 
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if pd.selected != 2 {
-		t.Errorf("expected selected 2, got %d", pd.selected)
+	// Move down again.
+	pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+	if item, ok := pd.selectedDevice(); !ok || item.device.RoomSecret != "s3" {
+		t.Errorf("expected selected s3 after second down")
 	}
 
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
-	if pd.selected != 2 {
-		t.Errorf("expected selected 2 (no wrap), got %d", pd.selected)
-	}
-
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
-	if pd.selected != 1 {
-		t.Errorf("expected selected 1, got %d", pd.selected)
+	// Move up.
+	pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyUp})
+	if item, ok := pd.selectedDevice(); !ok || item.device.RoomSecret != "s2" {
+		t.Errorf("expected selected s2 after up")
 	}
 }
 
@@ -52,23 +53,22 @@ func TestPairedDevices_ToggleAutoAccept(t *testing.T) {
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
 
-	toggled := false
-	pd.OnToggleAutoAccept = func(secret string, enabled bool) {
-		toggled = true
-		if secret != "s1" {
-			t.Errorf("expected s1, got %s", secret)
-		}
-		if !enabled {
-			t.Error("expected enabled=true")
-		}
+	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
+	toggle, ok := action.(ActionToggleAutoAccept)
+	if !ok {
+		t.Fatalf("expected ActionToggleAutoAccept, got %T", action)
+	}
+	if toggle.RoomSecret != "s1" {
+		t.Errorf("expected room secret s1, got %s", toggle.RoomSecret)
+	}
+	if !toggle.Enabled {
+		t.Error("expected enabled=true")
 	}
 
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: 'a'})
-	if !toggled {
-		t.Error("expected OnToggleAutoAccept to be called")
-	}
-	if !pd.devices[0].AutoAccept {
-		t.Error("expected AutoAccept to be true")
+	// Verify the device was updated in place.
+	devs := pd.Devices()
+	if !devs[0].AutoAccept {
+		t.Error("expected AutoAccept to be true after toggle")
 	}
 }
 
@@ -78,46 +78,49 @@ func TestPairedDevices_Unpair(t *testing.T) {
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
 
-	unpaired := false
-	pd.OnUnpair = func(secret string) {
-		unpaired = true
-		if secret != "s1" {
-			t.Errorf("expected s1, got %s", secret)
-		}
+	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'd'})
+	unpair, ok := action.(ActionUnpair)
+	if !ok {
+		t.Fatalf("expected ActionUnpair, got %T", action)
 	}
+	if unpair.RoomSecret != "s1" {
+		t.Errorf("expected room secret s1, got %s", unpair.RoomSecret)
+	}
+}
 
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: 'd'})
-	if !unpaired {
-		t.Error("expected OnUnpair to be called")
+func TestPairedDevices_InitiatePairing(t *testing.T) {
+	pd := NewPairedDevices(DefaultTheme(), nil)
+
+	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'p'})
+	if _, ok := action.(ActionInitiatePairing); !ok {
+		t.Fatalf("expected ActionInitiatePairing, got %T", action)
 	}
 }
 
 func TestPairedDevices_Close(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), nil)
-	closed := false
-	pd.OnClose = func() { closed = true }
 
-	pd, _ = pd.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if !closed {
-		t.Error("expected OnClose on esc")
+	action := pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if _, ok := action.(ActionClose); !ok {
+		t.Fatalf("expected ActionClose, got %T", action)
 	}
 }
 
-func TestPairedDevices_View_Empty(t *testing.T) {
+func TestPairedDevices_Render_Empty(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), nil)
-	view := pd.View()
+	view := pd.Render(80, 24)
 
 	if !strings.Contains(view, "No paired devices") {
 		t.Error("empty list should show 'No paired devices'")
 	}
 }
 
-func TestPairedDevices_View_WithDevices(t *testing.T) {
+func TestPairedDevices_Render_WithDevices(t *testing.T) {
 	devices := []PairedDevice{
 		{DisplayName: "Alice", DeviceName: "MacBook", AutoAccept: true},
 	}
 	pd := NewPairedDevices(DefaultTheme(), devices)
-	view := pd.View()
+	view := pd.Render(80, 24)
 
 	if !strings.Contains(view, "Alice") {
 		t.Error("view should contain device name")
@@ -129,13 +132,63 @@ func TestPairedDevices_View_WithDevices(t *testing.T) {
 
 func TestPairedDevices_SetDevices(t *testing.T) {
 	pd := NewPairedDevices(DefaultTheme(), nil)
-	pd.selected = 5
 
 	pd.SetDevices([]PairedDevice{
 		{DisplayName: "Alice", DeviceName: "Mac", RoomSecret: "s1"},
 	})
 
-	if pd.selected != 0 {
-		t.Errorf("expected selected clamped to 0, got %d", pd.selected)
+	if got := len(pd.Devices()); got != 1 {
+		t.Errorf("expected 1 device after SetDevices, got %d", got)
+	}
+}
+
+func TestPairedDevices_SetDevices_ClampsSelection(t *testing.T) {
+	devices := []PairedDevice{
+		{DisplayName: "Alice", DeviceName: "Mac", RoomSecret: "s1"},
+		{DisplayName: "Bob", DeviceName: "PC", RoomSecret: "s2"},
+		{DisplayName: "Charlie", DeviceName: "Phone", RoomSecret: "s3"},
+	}
+	pd := NewPairedDevices(DefaultTheme(), devices)
+
+	// Navigate to the last item.
+	pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+	pd.HandleMsg(tea.KeyPressMsg{Code: tea.KeyDown})
+
+	// Reduce to 1 device -- selection should clamp.
+	pd.SetDevices([]PairedDevice{
+		{DisplayName: "Alice", DeviceName: "Mac", RoomSecret: "s1"},
+	})
+
+	// 'a' on the selected device should return s1.
+	action := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'})
+	toggle, ok := action.(ActionToggleAutoAccept)
+	if !ok {
+		t.Fatalf("expected ActionToggleAutoAccept, got %T", action)
+	}
+	if toggle.RoomSecret != "s1" {
+		t.Errorf("expected clamped to s1, got %s", toggle.RoomSecret)
+	}
+}
+
+func TestPairedDevices_NoActionOnEmptyListActions(t *testing.T) {
+	pd := NewPairedDevices(DefaultTheme(), nil)
+
+	// 'a' and 'd' on empty list should return nil.
+	if action := pd.HandleMsg(tea.KeyPressMsg{Code: 'a'}); action != nil {
+		t.Errorf("expected nil action for 'a' on empty list, got %T", action)
+	}
+	if action := pd.HandleMsg(tea.KeyPressMsg{Code: 'd'}); action != nil {
+		t.Errorf("expected nil action for 'd' on empty list, got %T", action)
+	}
+}
+
+func TestPairedDevices_FilterValue(t *testing.T) {
+	item := pairedDeviceItem{device: PairedDevice{
+		DisplayName: "Alice",
+		DeviceName:  "MacBook",
+	}}
+	got := item.FilterValue()
+	if got != "Alice MacBook" {
+		t.Errorf("expected 'Alice MacBook', got %q", got)
 	}
 }

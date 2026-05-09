@@ -204,6 +204,16 @@ func (pm *PeerManager) Close() {
 	}
 }
 
+// GetPeerConn returns the WebRTC connection for a peer, or nil if not found.
+func (pm *PeerManager) GetPeerConn(peerID string) *webrtc.Connection {
+	pm.mu.Lock()
+	defer pm.mu.Unlock()
+	if pc, ok := pm.peers[peerID]; ok {
+		return pc.Conn
+	}
+	return nil
+}
+
 // PeerIDs returns a snapshot of connected peer IDs.
 func (pm *PeerManager) PeerIDs() []string {
 	pm.mu.Lock()

@@ -438,8 +438,8 @@ func TestRoundTrip_PeerJoined(t *testing.T) {
 		RoomType: "ip",
 		RoomID:   "room1",
 		Peer: PeerInfo{
-			ID:   "peer1",
-			Name: PeerName{DisplayName: "Alice", DeviceName: "iPhone"},
+			ID:           "peer1",
+			Name:         PeerName{DisplayName: "Alice", DeviceName: "iPhone"},
 			RTCSupported: true,
 		},
 	}
@@ -465,10 +465,10 @@ func TestRoundTrip_PeerJoined(t *testing.T) {
 
 func TestRoundTrip_Request(t *testing.T) {
 	original := &Request{
-		Type:        MessageRequest,
-		Header:      []FileHeaderItem{{Name: "test.pdf", MIME: "application/pdf", Size: 1024}},
-		TotalSize:   1024,
-		ImagesOnly:  false,
+		Type:       MessageRequest,
+		Header:     []FileHeaderItem{{Name: "test.pdf", MIME: "application/pdf", Size: 1024}},
+		TotalSize:  1024,
+		ImagesOnly: false,
 	}
 	data, err := json.Marshal(original)
 	if err != nil {

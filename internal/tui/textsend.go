@@ -4,136 +4,117 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"charm.land/huh/v2"
 )
 
-// TextSend is a dialog for composing text messages to a peer.
+// TextSendDialogID is the unique identifier for TextSend dialogs.
+const TextSendDialogID = "text-send"
+
+// TextSend is a dialog for composing text messages to a peer using huh forms.
 type TextSend struct {
 	theme    Theme
 	peerName string
 	peerID   string
-	textarea textarea.Model
-	focusBtn int // 0=textarea, 1=send, 2=cancel
-	width    int
-	height   int
-
-	OnSend   func(text string)
-	OnCancel func()
+	form     *huh.Form
+	text     string
+	confirm  bool
 }
 
 // NewTextSend creates a new TextSend component.
 func NewTextSend(theme Theme, peerID, peerName string) *TextSend {
-	ta := textarea.New()
-	ta.Placeholder = "Type your message here..."
-	ta.CharLimit = 4096
-	ta.ShowLineNumbers = false
-	ta.Focus()
-
-	return &TextSend{
+	ts := &TextSend{
 		theme:    theme,
 		peerName: peerName,
 		peerID:   peerID,
-		textarea: ta,
 	}
+	ts.form = huh.NewForm(
+		huh.NewGroup(
+			huh.NewText().
+				Title(fmt.Sprintf("Send text to %s", peerName)).
+				Value(&ts.text).
+				CharLimit(10000).
+				Lines(6).
+				Key("text"),
+			huh.NewConfirm().
+				Affirmative("Send").
+				Negative("Cancel").
+				Value(&ts.confirm).
+				Key("confirm"),
+		),
+	).WithShowHelp(false)
+	// Prevent form from quitting the program on submit/cancel.
+	ts.form.SubmitCmd = nil
+	ts.form.CancelCmd = nil
+	return ts
 }
 
-// Update handles messages for TextSend.
-func (ts *TextSend) Update(msg tea.Msg) (*TextSend, tea.Cmd) {
+// Init initializes the text send form.
+func (ts *TextSend) Init() tea.Cmd {
+	return ts.form.Init()
+}
+
+// ID implements Dialog.
+func (ts *TextSend) ID() string {
+	return TextSendDialogID
+}
+
+// HandleMsg processes a tea.Msg and returns an Action (or nil).
+func (ts *TextSend) HandleMsg(msg tea.Msg) Action {
 	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		ts.width = msg.Width
-		ts.height = msg.Height
-		ts.textarea.SetWidth(min(msg.Width-8, 42))
-		ts.textarea.SetHeight(min(msg.Height-10, 6))
-		return ts, nil
 	case tea.KeyPressMsg:
-		return ts.handleKey(msg)
+		if msg.String() == "esc" {
+			return ActionClose{}
+		}
 	}
 
-	// Delegate to textarea if it has focus.
-	if ts.focusBtn == 0 {
-		var cmd tea.Cmd
-		ts.textarea, cmd = ts.textarea.Update(msg)
-		return ts, cmd
+	m, cmd := ts.form.Update(msg)
+	if f, ok := m.(*huh.Form); ok {
+		ts.form = f
 	}
 
-	return ts, nil
+	// Drain internal huh commands.
+	for cmd != nil && ts.form.State != huh.StateCompleted && ts.form.State != huh.StateAborted {
+		next := cmd()
+		if next == nil {
+			break
+		}
+		m, cmd = ts.form.Update(next)
+		if f, ok := m.(*huh.Form); ok {
+			ts.form = f
+		}
+	}
+
+	if ts.form.State == huh.StateCompleted {
+		text := strings.TrimSpace(ts.text)
+		if ts.confirm && text != "" {
+			return ActionSendText{Text: text}
+		}
+		return ActionClose{}
+	}
+
+	if ts.form.State == huh.StateAborted {
+		return ActionClose{}
+	}
+
+	return nil
 }
 
-func (ts *TextSend) handleKey(msg tea.KeyPressMsg) (*TextSend, tea.Cmd) {
-	switch msg.String() {
-	case "ctrl+enter":
-		text := strings.TrimSpace(ts.textarea.Value())
-		if text != "" && ts.OnSend != nil {
-			ts.OnSend(text)
-		}
-		return ts, nil
-	case "esc":
-		if ts.OnCancel != nil {
-			ts.OnCancel()
-		}
-		return ts, nil
-	case "tab":
-		ts.focusBtn = (ts.focusBtn + 1) % 3
-		if ts.focusBtn == 0 {
-			ts.textarea.Focus()
-		} else {
-			ts.textarea.Blur()
-		}
-		return ts, nil
-	case "shift+tab":
-		ts.focusBtn = (ts.focusBtn + 2) % 3
-		if ts.focusBtn == 0 {
-			ts.textarea.Focus()
-		} else {
-			ts.textarea.Blur()
-		}
-		return ts, nil
-	case "enter":
-		// If a button has focus, activate it.
-		if ts.focusBtn == 1 {
-			text := strings.TrimSpace(ts.textarea.Value())
-			if text != "" && ts.OnSend != nil {
-				ts.OnSend(text)
-			}
-			return ts, nil
-		}
-		if ts.focusBtn == 2 {
-			if ts.OnCancel != nil {
-				ts.OnCancel()
-			}
-			return ts, nil
-		}
+// Update forwards non-key messages to the huh form for internal state management.
+func (ts *TextSend) Update(msg tea.Msg) (*TextSend, tea.Cmd) {
+	m, cmd := ts.form.Update(msg)
+	if f, ok := m.(*huh.Form); ok {
+		ts.form = f
 	}
-
-	// Pass to textarea if it has focus.
-	if ts.focusBtn == 0 {
-		var cmd tea.Cmd
-		ts.textarea, cmd = ts.textarea.Update(msg)
-		return ts, cmd
-	}
-
-	return ts, nil
+	return ts, cmd
 }
 
-// View renders the TextSend dialog.
-func (ts *TextSend) View() string {
-	const contentWidth = 44
+// Render implements Dialog.
+func (ts *TextSend) Render(width, height int) string {
+	return ts.view()
+}
 
-	var sb strings.Builder
-
-	title := fmt.Sprintf("Send Text to %s", truncate(ts.peerName, 25))
-	sb.WriteString(lipgloss.NewStyle().Bold(true).Render(title) + "\n\n")
-
-	// Textarea
-	sb.WriteString(ts.textarea.View() + "\n\n")
-
-	// Buttons
-	sendBtn := Button{Label: "SEND", Active: ts.focusBtn == 1}
-	cancelBtn := Button{Label: "CANCEL", Active: ts.focusBtn == 2}
-	sb.WriteString(Buttons([]Button{sendBtn, cancelBtn}, ts.theme.Buttons, contentWidth-2))
-
-	return ts.theme.boxStyle(contentWidth).Render(sb.String())
+// view renders the TextSend dialog content.
+func (ts *TextSend) view() string {
+	return ts.theme.boxStyle(DialogContentWidthWide).Render(ts.form.View())
 }

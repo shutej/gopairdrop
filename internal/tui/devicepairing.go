@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	qrterminal "github.com/mdp/qrterminal/v3"
 )
@@ -22,29 +22,32 @@ const (
 // pairingDigitCount is the number of digits in a PairDrop pairing code.
 const pairingDigitCount = 6
 
+// DevicePairingDialogID is the unique identifier for DevicePairing dialogs.
+const DevicePairingDialogID = "device-pairing"
+
 // DevicePairing is the full device pairing component.
+// In Initiate mode it shows QR code + 6-digit code + CANCEL button.
+// In Join mode it uses a huh.Form with a single Input for the 6-digit code.
 type DevicePairing struct {
 	theme      Theme
 	mode       PairMode
 	pairKey    string // 6-digit code from server
 	roomSecret string
 	qrString   string
-	inputs     [pairingDigitCount]textinput.Model
-	focusInput int
-	focusBtn   int // 0=cancel, 1=join
 	waiting    bool
 	error      string
 	width      int
 	height     int
 
+	// Join mode form fields.
+	form    *huh.Form
+	joinKey string
+	confirm bool
+
 	// PairingURL is a function that returns the full pairing URL for a given
 	// pair key, suitable for embedding in a QR code. This is injected by
 	// main.go to avoid hardcoding pairdrop.net in the TUI layer.
 	PairingURL func(pairKey string) string
-
-	OnCancel   func()
-	OnJoin     func(pairKey string)
-	OnInitiate func()
 }
 
 // NewDevicePairing creates a new DevicePairing component.
@@ -52,29 +55,41 @@ func NewDevicePairing(theme Theme) *DevicePairing {
 	dp := &DevicePairing{
 		theme: theme,
 	}
-	dp.initInputs()
+	dp.buildJoinForm()
 	return dp
 }
 
-func (dp *DevicePairing) initInputs() {
-	for i := range dp.inputs {
-		m := textinput.New()
-		m.CharLimit = 1
-		m.SetWidth(4)
-		m.Placeholder = ""
-		m.Prompt = ""
-
-		styles := textinput.DefaultDarkStyles()
-		styles.Cursor.Color = dp.theme.Text
-		styles.Cursor.Shape = tea.CursorBlock
-		styles.Cursor.Blink = true
-		styles.Focused.Text = styles.Focused.Text.Foreground(dp.theme.Text)
-		styles.Blurred.Placeholder = styles.Blurred.Placeholder.Foreground(dp.theme.Border)
-		m.SetStyles(styles)
-
-		dp.inputs[i] = m
-	}
-	dp.inputs[0].Focus()
+func (dp *DevicePairing) buildJoinForm() {
+	dp.joinKey = ""
+	dp.confirm = true
+	dp.form = huh.NewForm(
+		huh.NewGroup(
+			huh.NewInput().
+				Title("Enter pairing code").
+				Description("Enter the 6-digit code shown on the other device").
+				Value(&dp.joinKey).
+				CharLimit(pairingDigitCount).
+				Validate(func(s string) error {
+					if len(s) != pairingDigitCount {
+						return fmt.Errorf("code must be %d digits", pairingDigitCount)
+					}
+					for _, c := range s {
+						if c < '0' || c > '9' {
+							return fmt.Errorf("digits only")
+						}
+					}
+					return nil
+				}).
+				Key("pairkey"),
+			huh.NewConfirm().
+				Affirmative("Join").
+				Negative("Cancel").
+				Value(&dp.confirm).
+				Key("confirm"),
+		),
+	).WithShowHelp(false)
+	dp.form.SubmitCmd = nil
+	dp.form.CancelCmd = nil
 }
 
 // SetInitiated is called when the server returns a pair key.
@@ -94,22 +109,13 @@ func (dp *DevicePairing) SetJoinMode() {
 	dp.qrString = ""
 	dp.waiting = false
 	dp.error = ""
-	dp.focusInput = 0
-	dp.clearInputs()
+	dp.buildJoinForm()
 }
 
 // SetError displays an error message.
 func (dp *DevicePairing) SetError(msg string) {
 	dp.error = msg
 	dp.waiting = false
-}
-
-func (dp *DevicePairing) clearInputs() {
-	for i := range dp.inputs {
-		dp.inputs[i].SetValue("")
-		dp.inputs[i].Blur()
-	}
-	dp.inputs[0].Focus()
 }
 
 func (dp *DevicePairing) generateQR() {
@@ -140,94 +146,127 @@ func (dp *DevicePairing) generateQR() {
 	dp.qrString = buf.String()
 }
 
-func (dp *DevicePairing) getCode() string {
-	var sb strings.Builder
-	for i := 0; i < pairingDigitCount; i++ {
-		sb.WriteString(dp.inputs[i].Value())
+// Init initializes the DevicePairing component. For Join mode, this returns
+// the huh form's init command.
+func (dp *DevicePairing) Init() tea.Cmd {
+	if dp.mode == PairModeJoin {
+		return dp.form.Init()
 	}
-	return sb.String()
+	return nil
 }
 
-// Update handles messages for DevicePairing.
-func (dp *DevicePairing) Update(msg tea.Msg) (*DevicePairing, tea.Cmd) {
+// ID implements Dialog.
+func (dp *DevicePairing) ID() string {
+	return DevicePairingDialogID
+}
+
+// HandleMsg processes a tea.Msg and returns an Action (or nil).
+func (dp *DevicePairing) HandleMsg(msg tea.Msg) Action {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		dp.width = msg.Width
 		dp.height = msg.Height
-		return dp, nil
+		if dp.mode == PairModeJoin {
+			return dp.handleJoinMsg(msg)
+		}
+		return nil
 	case tea.KeyPressMsg:
-		return dp.handleKey(msg)
+		if msg.String() == "esc" {
+			return ActionClose{}
+		}
+		if dp.mode == PairModeInitiate {
+			return dp.handleInitiateKey(msg)
+		}
 	}
-	return dp, nil
+
+	if dp.mode == PairModeJoin {
+		return dp.handleJoinMsg(msg)
+	}
+
+	return nil
 }
 
-func (dp *DevicePairing) handleKey(msg tea.KeyPressMsg) (*DevicePairing, tea.Cmd) {
-	switch msg.String() {
-	case "esc":
-		if dp.OnCancel != nil {
-			dp.OnCancel()
+// Update forwards non-key messages to internal models for state management.
+func (dp *DevicePairing) Update(msg tea.Msg) (*DevicePairing, tea.Cmd) {
+	if dp.mode == PairModeJoin {
+		m, cmd := dp.form.Update(msg)
+		if f, ok := m.(*huh.Form); ok {
+			dp.form = f
 		}
-		return dp, nil
-	case "tab":
-		dp.focusBtn = (dp.focusBtn + 1) % 2
-		return dp, nil
-	case "shift+tab":
-		dp.focusBtn = (dp.focusBtn + 1) % 2
-		return dp, nil
-	case "enter":
-		switch dp.focusBtn {
-		case 0: // CANCEL
-			if dp.OnCancel != nil {
-				dp.OnCancel()
-			}
-		case 1: // JOIN
-			code := dp.getCode()
-			if len(code) == pairingDigitCount && dp.OnJoin != nil {
-				dp.OnJoin(code)
-			}
-		}
-		return dp, nil
-	}
-
-	// Character input for the digit boxes.
-	key := msg.Key()
-	if key.Text != "" && dp.focusInput < pairingDigitCount {
-		dp.inputs[dp.focusInput].SetValue(key.Text)
-		dp.advanceInput()
-		return dp, nil
-	}
-
-	if msg.String() == "backspace" && dp.focusInput > 0 {
-		// Move back one digit and clear it.
-		dp.focusInput--
-		dp.inputs[dp.focusInput].SetValue("")
-		cmd := dp.inputs[dp.focusInput].Focus()
 		return dp, cmd
 	}
-
 	return dp, nil
 }
 
-// advanceInput moves focus to the next digit box, clamping at the last box.
-func (dp *DevicePairing) advanceInput() {
-	dp.inputs[dp.focusInput].Blur()
-	dp.focusInput++
-	if dp.focusInput >= pairingDigitCount {
-		dp.focusInput = pairingDigitCount - 1
+func (dp *DevicePairing) handleInitiateKey(msg tea.KeyPressMsg) Action {
+	switch msg.String() {
+	case "enter":
+		return ActionClose{}
 	}
-	dp.inputs[dp.focusInput].Focus()
+	return nil
 }
 
-// View renders the DevicePairing component.
-func (dp *DevicePairing) View() string {
+func (dp *DevicePairing) handleJoinMsg(msg tea.Msg) Action {
+	m, cmd := dp.form.Update(msg)
+	if f, ok := m.(*huh.Form); ok {
+		dp.form = f
+	}
+
+	// Drain internal huh commands.
+	for cmd != nil && dp.form.State != huh.StateCompleted && dp.form.State != huh.StateAborted {
+		next := cmd()
+		if next == nil {
+			break
+		}
+		m, cmd = dp.form.Update(next)
+		if f, ok := m.(*huh.Form); ok {
+			dp.form = f
+		}
+	}
+
+	if dp.form.State == huh.StateCompleted {
+		if dp.confirm && len(dp.joinKey) == pairingDigitCount {
+			return ActionJoinPairing{Key: dp.joinKey}
+		}
+		return ActionClose{}
+	}
+
+	if dp.form.State == huh.StateAborted {
+		return ActionClose{}
+	}
+
+	return nil
+}
+
+// Render implements Dialog.
+func (dp *DevicePairing) Render(width, height int) string {
+	dp.width = width
+	dp.height = height
+	return dp.view()
+}
+
+// view renders the DevicePairing component content.
+func (dp *DevicePairing) view() string {
 	const contentWidth = 48
 
 	var sb strings.Builder
 
 	sb.WriteString(lipgloss.NewStyle().Bold(true).Render("Pair Device") + "\n\n")
 
-	// Show QR + code in initiate mode.
-	if dp.mode == PairModeInitiate && dp.pairKey != "" {
+	if dp.mode == PairModeInitiate {
+		sb.WriteString(dp.viewInitiate(contentWidth))
+	} else {
+		sb.WriteString(dp.viewJoin())
+	}
+
+	return dp.theme.boxStyle(contentWidth).Render(sb.String())
+}
+
+func (dp *DevicePairing) viewInitiate(contentWidth int) string {
+	var sb strings.Builder
+
+	// Show QR + code.
+	if dp.pairKey != "" {
 		if dp.qrString != "" {
 			sb.WriteString(dp.qrString + "\n")
 		}
@@ -248,43 +287,24 @@ func (dp *DevicePairing) View() string {
 		sb.WriteString("\n" + dp.theme.ErrorStyle.Render(dp.error) + "\n")
 	}
 
-	// Divider + input section
-	sb.WriteString("\n─── OR ───────────────────────────\n\n")
+	sb.WriteString("\n")
 
-	// Input boxes
-	sb.WriteString(dp.renderInputBoxes() + "\n\n")
-	sb.WriteString("Enter a pairing code from another device.\n\n")
+	// Cancel button.
+	cancelBtn := Button{Label: "CANCEL", Active: true}
+	sb.WriteString(Buttons([]Button{cancelBtn}, dp.theme.Buttons, contentWidth-2))
 
-	// Buttons
-	cancelBtn := Button{Label: "CANCEL", Active: dp.focusBtn == 0}
-	joinEnabled := len(dp.getCode()) == pairingDigitCount
-	joinBtn := Button{Label: "JOIN", Active: dp.focusBtn == 1, Disabled: !joinEnabled}
-	sb.WriteString(Buttons([]Button{cancelBtn, joinBtn}, dp.theme.Buttons, contentWidth-2))
-
-	return dp.theme.boxStyle(contentWidth).Render(sb.String())
+	return sb.String()
 }
 
-func (dp *DevicePairing) renderInputBoxes() string {
+func (dp *DevicePairing) viewJoin() string {
 	var sb strings.Builder
-	for i := 0; i < pairingDigitCount; i++ {
-		if i > 0 {
-			if i == pairingDigitCount/2 {
-				sb.WriteString("  ") // Extra space in the middle (XXX XXX)
-			} else {
-				sb.WriteString(" ")
-			}
-		}
-		val := dp.inputs[i].Value()
-		if val == "" {
-			val = " "
-		}
-		box := lipgloss.NewStyle().
-			Width(4).
-			Align(lipgloss.Center).
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(dp.theme.Border).
-			Render(val)
-		sb.WriteString(box)
+
+	// Error
+	if dp.error != "" {
+		sb.WriteString(dp.theme.ErrorStyle.Render(dp.error) + "\n\n")
 	}
+
+	sb.WriteString(dp.form.View())
+
 	return sb.String()
 }

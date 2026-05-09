@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 )
 
 func TestTextSend_New(t *testing.T) {
@@ -15,52 +16,104 @@ func TestTextSend_New(t *testing.T) {
 	if ts.peerID != "p1" {
 		t.Errorf("expected p1, got %s", ts.peerID)
 	}
-}
-
-func TestTextSend_EscCancel(t *testing.T) {
-	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
-	canceled := false
-	ts.OnCancel = func() { canceled = true }
-
-	ts, _ = ts.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if !canceled {
-		t.Error("expected OnCancel on esc")
+	if ts.form == nil {
+		t.Error("expected form to be non-nil")
 	}
 }
 
-func TestTextSend_TabCycles(t *testing.T) {
+func TestTextSend_Render(t *testing.T) {
 	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
-	if ts.focusBtn != 0 {
-		t.Errorf("expected initial focus 0 (textarea), got %d", ts.focusBtn)
-	}
-
-	ts, _ = ts.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	if ts.focusBtn != 1 {
-		t.Errorf("expected focus 1 (send), got %d", ts.focusBtn)
-	}
-
-	ts, _ = ts.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	if ts.focusBtn != 2 {
-		t.Errorf("expected focus 2 (cancel), got %d", ts.focusBtn)
-	}
-
-	ts, _ = ts.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	if ts.focusBtn != 0 {
-		t.Errorf("expected focus 0 (wrap), got %d", ts.focusBtn)
-	}
-}
-
-func TestTextSend_View(t *testing.T) {
-	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
-	view := ts.View()
+	ts.Init()
+	view := ts.Render(80, 24)
 
 	if !strings.Contains(view, "Alice") {
 		t.Error("view should contain peer name")
 	}
-	if !strings.Contains(view, "SEND") {
-		t.Error("view should contain SEND button")
+	if !strings.Contains(view, "Send") {
+		t.Error("view should contain Send button")
 	}
-	if !strings.Contains(view, "CANCEL") {
-		t.Error("view should contain CANCEL button")
+	if !strings.Contains(view, "Cancel") {
+		t.Error("view should contain Cancel button")
+	}
+}
+
+func TestTextSend_EscProducesActionClose(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	ts.Init()
+
+	action := ts.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestTextSend_SubmitWithConfirmProducesActionSendText(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	ts.text = "hello world"
+	ts.confirm = true
+	ts.form.State = huh.StateCompleted
+
+	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	sendText, ok := action.(ActionSendText)
+	if !ok {
+		t.Fatalf("expected ActionSendText, got %T", action)
+	}
+	if sendText.Text != "hello world" {
+		t.Errorf("expected 'hello world', got %q", sendText.Text)
+	}
+}
+
+func TestTextSend_SubmitWithCancelProducesActionClose(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	ts.text = "hello world"
+	ts.confirm = false
+	ts.form.State = huh.StateCompleted
+
+	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestTextSend_AbortProducesActionClose(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	ts.form.State = huh.StateAborted
+
+	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestTextSend_EmptyTextSubmitProducesActionClose(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	ts.text = "   " // whitespace only
+	ts.confirm = true
+	ts.form.State = huh.StateCompleted
+
+	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose for empty text, got %T", action)
+	}
+}
+
+func TestTextSend_FormNotCompletedReturnsNoAction(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	ts.Init()
+
+	// Send a window size message (non-key, non-terminal state).
+	action := ts.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if action != nil {
+		t.Errorf("expected nil action while form is in normal state, got %T", action)
+	}
+}
+
+func TestTextSend_SubmitCmdIsNil(t *testing.T) {
+	ts := NewTextSend(DefaultTheme(), "p1", "Alice")
+	if ts.form.SubmitCmd != nil {
+		t.Error("SubmitCmd should be nil to prevent bubbletea quit")
+	}
+	if ts.form.CancelCmd != nil {
+		t.Error("CancelCmd should be nil to prevent bubbletea quit")
 	}
 }

@@ -27,9 +27,9 @@ type Theme struct {
 	ButtonFg         color.Color // Inactive button foreground
 	ButtonDisabledFg color.Color // Disabled button foreground
 
-	// QR code rendering characters. These are raw ANSI escape strings consumed
-	// by qrterminal, not lipgloss colors. They are kept in the theme so the
-	// choice of foreground/background is overridable.
+	// QR code rendering characters consumed by qrterminal. Built via lipgloss
+	// so they adapt to terminal capabilities. Kept in the theme so the choice
+	// of foreground/background is overridable.
 	QRBlackChar string // Renders QR "module" (dark square)
 	QRWhiteChar string // Renders QR "background" (light square)
 
@@ -61,8 +61,8 @@ func DefaultTheme() Theme {
 
 	// QR code characters: inverted so QR modules (black) render as white
 	// background for high contrast against typical dark terminal backgrounds.
-	t.QRBlackChar = "\033[47m  \033[0m" // white bg (qrterminal.WHITE)
-	t.QRWhiteChar = "\033[40m  \033[0m" // black bg (qrterminal.BLACK)
+	t.QRBlackChar = lipgloss.NewStyle().Background(lipgloss.Color("15")).Render("  ") // white bg
+	t.QRWhiteChar = lipgloss.NewStyle().Background(lipgloss.Color("0")).Render("  ")  // black bg
 
 	// Pre-built styles.
 	t.TitleStyle = lipgloss.NewStyle().Bold(true)
@@ -121,6 +121,20 @@ func (t Theme) roleColor(role MessageRole) color.Color {
 		return t.Transfer
 	case RoleSystem:
 		return t.Dim
+	default:
+		return t.Text
+	}
+}
+
+// toastRoleColor returns the theme color for a toast role.
+func (t Theme) toastRoleColor(role ToastRole) color.Color {
+	switch role {
+	case ToastSuccess:
+		return t.Success
+	case ToastWarning:
+		return t.Warning
+	case ToastError:
+		return t.Error
 	default:
 		return t.Text
 	}

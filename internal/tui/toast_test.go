@@ -2,84 +2,118 @@ package tui
 
 import (
 	"testing"
-	"time"
 )
 
 func TestToast_New(t *testing.T) {
 	toast := NewToast()
-	if toast.Len() != 0 {
-		t.Errorf("expected 0 items, got %d", toast.Len())
+	if toast.text != "" {
+		t.Errorf("expected empty text, got %q", toast.text)
 	}
 }
 
-func TestToast_Add(t *testing.T) {
+func TestToast_SetMessage(t *testing.T) {
 	toast := NewToast()
-	cmd := toast.Add("hello", RoleInfo, 5*time.Second)
+	cmd := toast.SetMessage("hello", ToastInfo)
 
-	if toast.Len() != 1 {
-		t.Errorf("expected 1 item, got %d", toast.Len())
+	if toast.text != "hello" {
+		t.Errorf("expected text %q, got %q", "hello", toast.text)
+	}
+	if toast.role != ToastInfo {
+		t.Errorf("expected role ToastInfo, got %d", toast.role)
 	}
 	if cmd == nil {
-		t.Error("expected non-nil command from Add")
+		t.Error("expected non-nil command from SetMessage")
 	}
 }
 
-func TestToast_MaxItems(t *testing.T) {
+func TestToast_SetMessage_NewestWins(t *testing.T) {
 	toast := NewToast()
-	for i := 0; i < 5; i++ {
-		toast.Add("msg", RoleInfo, 5*time.Second)
-	}
+	toast.SetMessage("first", ToastInfo)
+	toast.SetMessage("second", ToastError)
 
-	if toast.Len() != 3 {
-		t.Errorf("expected 3 items (max), got %d", toast.Len())
+	if toast.text != "second" {
+		t.Errorf("expected text %q, got %q", "second", toast.text)
+	}
+	if toast.role != ToastError {
+		t.Errorf("expected role ToastError, got %d", toast.role)
 	}
 }
 
-func TestToast_HandleExpired(t *testing.T) {
+func TestToast_Clear(t *testing.T) {
 	toast := NewToast()
-	toast.Add("first", RoleInfo, 5*time.Second)
-	toast.Add("second", RoleError, 5*time.Second)
+	toast.SetMessage("hello", ToastInfo)
+	toast.Clear()
 
-	// Expire the first toast (ID 0)
-	toast.HandleExpired(0)
-	if toast.Len() != 1 {
-		t.Errorf("expected 1 item after expiry, got %d", toast.Len())
-	}
-
-	// Expire non-existent ID
-	toast.HandleExpired(999)
-	if toast.Len() != 1 {
-		t.Errorf("expected 1 item (no change), got %d", toast.Len())
+	if toast.text != "" {
+		t.Errorf("expected empty text after Clear, got %q", toast.text)
 	}
 }
 
-func TestToast_View_Empty(t *testing.T) {
+func TestToast_HandleExpired_MatchingSeq(t *testing.T) {
 	toast := NewToast()
-	view := toast.View(80)
+	toast.SetMessage("hello", ToastInfo)
+	seq := toast.seq
+
+	toast.HandleExpired(seq)
+	if toast.text != "" {
+		t.Errorf("expected empty text after matching HandleExpired, got %q", toast.text)
+	}
+}
+
+func TestToast_HandleExpired_StaleSeq(t *testing.T) {
+	toast := NewToast()
+	toast.SetMessage("first", ToastInfo)
+	staleSeq := toast.seq
+
+	toast.SetMessage("second", ToastError)
+
+	toast.HandleExpired(staleSeq)
+	if toast.text != "second" {
+		t.Errorf("expected stale HandleExpired to be ignored, got text %q", toast.text)
+	}
+}
+
+func TestToast_Render_Empty(t *testing.T) {
+	toast := NewToast()
+	view := toast.Render(80)
 	if view != "" {
-		t.Errorf("expected empty view, got %q", view)
+		t.Errorf("expected empty render, got %q", view)
 	}
 }
 
-func TestToast_View_WithItems(t *testing.T) {
+func TestToast_Render_WithMessage(t *testing.T) {
 	toast := NewToast()
-	toast.Add("Test message", RoleInfo, 5*time.Second)
+	toast.SetTheme(DefaultTheme())
+	toast.SetMessage("Test message", ToastInfo)
 
-	view := toast.View(80)
+	view := toast.Render(80)
 	if view == "" {
-		t.Error("expected non-empty view")
+		t.Error("expected non-empty render")
 	}
 }
 
-func TestToast_View_DifferentRoles(t *testing.T) {
-	roles := []MessageRole{RoleInfo, RoleError, RolePeerJoined, RolePeerLeft, RoleTransfer, RoleSystem}
+func TestToast_Render_DifferentRoles(t *testing.T) {
+	roles := []ToastRole{ToastInfo, ToastSuccess, ToastWarning, ToastError}
 
 	for _, role := range roles {
 		toast := NewToast()
-		toast.Add("msg", role, 5*time.Second)
-		view := toast.View(80)
+		toast.SetTheme(DefaultTheme())
+		toast.SetMessage("msg", role)
+		view := toast.Render(80)
 		if view == "" {
-			t.Errorf("expected non-empty view for role %d", role)
+			t.Errorf("expected non-empty render for role %d", role)
 		}
+	}
+}
+
+func TestToast_SeqIncrementsOnSetMessage(t *testing.T) {
+	toast := NewToast()
+	toast.SetMessage("a", ToastInfo)
+	seq1 := toast.seq
+	toast.SetMessage("b", ToastError)
+	seq2 := toast.seq
+
+	if seq2 <= seq1 {
+		t.Errorf("expected seq to increment: seq1=%d, seq2=%d", seq1, seq2)
 	}
 }

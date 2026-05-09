@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 )
 
 func TestDevicePairing_New(t *testing.T) {
@@ -14,6 +15,9 @@ func TestDevicePairing_New(t *testing.T) {
 	}
 	if dp.mode != PairModeInitiate {
 		t.Errorf("expected PairModeInitiate, got %d", dp.mode)
+	}
+	if dp.form == nil {
+		t.Error("expected form to be non-nil")
 	}
 }
 
@@ -48,6 +52,9 @@ func TestDevicePairing_SetJoinMode(t *testing.T) {
 	if dp.qrString != "" {
 		t.Error("expected empty qrString")
 	}
+	if dp.form == nil {
+		t.Error("expected form to be rebuilt")
+	}
 }
 
 func TestDevicePairing_SetError(t *testing.T) {
@@ -63,91 +70,198 @@ func TestDevicePairing_SetError(t *testing.T) {
 	}
 }
 
-func TestDevicePairing_TabCycles(t *testing.T) {
+func TestDevicePairing_EscProducesActionClose(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
+	dp.Init()
 
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	if dp.focusBtn != 1 {
-		t.Errorf("expected focus 1, got %d", dp.focusBtn)
-	}
-
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Code: tea.KeyTab})
-	if dp.focusBtn != 0 {
-		t.Errorf("expected focus 0 (wrap), got %d", dp.focusBtn)
+	action := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
 	}
 }
 
-func TestDevicePairing_Cancel(t *testing.T) {
-	dp := NewDevicePairing(DefaultTheme())
-	canceled := false
-	dp.OnCancel = func() { canceled = true }
-
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if !canceled {
-		t.Error("expected OnCancel on esc")
-	}
-}
-
-func TestDevicePairing_Typing(t *testing.T) {
-	dp := NewDevicePairing(DefaultTheme())
-	dp.SetJoinMode()
-
-	for _, ch := range []rune{'1', '2', '3', '4', '5', '6'} {
-		dp, _ = dp.handleKey(tea.KeyPressMsg{Text: string(ch)})
-	}
-
-	code := dp.getCode()
-	if code != "123456" {
-		t.Errorf("expected 123456, got %s", code)
-	}
-}
-
-func TestDevicePairing_Join(t *testing.T) {
-	dp := NewDevicePairing(DefaultTheme())
-	dp.SetJoinMode()
-
-	for _, ch := range []rune{'1', '2', '3', '4', '5', '6'} {
-		dp, _ = dp.handleKey(tea.KeyPressMsg{Text: string(ch)})
-	}
-
-	joinedCode := ""
-	dp.OnJoin = func(code string) { joinedCode = code }
-	dp.focusBtn = 1
-
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if joinedCode != "123456" {
-		t.Errorf("expected 123456, got %s", joinedCode)
-	}
-}
-
-func TestDevicePairing_Backspace(t *testing.T) {
-	dp := NewDevicePairing(DefaultTheme())
-	dp.SetJoinMode()
-
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Text: "1"})
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Text: "2"})
-	dp, _ = dp.handleKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
-
-	if dp.focusInput != 1 {
-		t.Errorf("expected focusInput 1 after backspace, got %d", dp.focusInput)
-	}
-}
-
-func TestDevicePairing_View(t *testing.T) {
+func TestDevicePairing_InitiateEscProducesActionClose(t *testing.T) {
 	dp := NewDevicePairing(DefaultTheme())
 	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
 	dp.SetInitiated("123456", "secret")
-	dp.width = 80
-	dp.height = 24
 
-	view := dp.View()
+	action := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestDevicePairing_InitiateEnterProducesActionClose(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
+	dp.SetInitiated("123456", "secret")
+
+	action := dp.HandleMsg(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestDevicePairing_JoinFormSubmitProducesActionJoinPairing(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.SetJoinMode()
+	dp.joinKey = "654321"
+	dp.confirm = true
+	dp.form.State = huh.StateCompleted
+
+	action := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	join, ok := action.(ActionJoinPairing)
+	if !ok {
+		t.Fatalf("expected ActionJoinPairing, got %T", action)
+	}
+	if join.Key != "654321" {
+		t.Errorf("expected '654321', got %q", join.Key)
+	}
+}
+
+func TestDevicePairing_JoinFormCancelProducesActionClose(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.SetJoinMode()
+	dp.joinKey = "654321"
+	dp.confirm = false
+	dp.form.State = huh.StateCompleted
+
+	action := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestDevicePairing_JoinFormAbortProducesActionClose(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.SetJoinMode()
+	dp.form.State = huh.StateAborted
+
+	action := dp.HandleMsg(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if _, ok := action.(ActionClose); !ok {
+		t.Errorf("expected ActionClose, got %T", action)
+	}
+}
+
+func TestDevicePairing_FormSubmitCmdIsNil(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	if dp.form.SubmitCmd != nil {
+		t.Error("SubmitCmd should be nil to prevent bubbletea quit")
+	}
+	if dp.form.CancelCmd != nil {
+		t.Error("CancelCmd should be nil to prevent bubbletea quit")
+	}
+}
+
+func TestDevicePairing_RenderInitiate(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
+	dp.SetInitiated("123456", "secret")
+
+	view := dp.Render(80, 24)
 	if !strings.Contains(view, "1 2 3 4 5 6") {
 		t.Error("view should contain spaced pair key")
 	}
 	if !strings.Contains(view, "CANCEL") {
 		t.Error("view should contain CANCEL button")
 	}
-	if !strings.Contains(view, "JOIN") {
-		t.Error("view should contain JOIN button")
+	if !strings.Contains(view, "Pair Device") {
+		t.Error("view should contain title")
+	}
+	if !strings.Contains(view, "Waiting for other device") {
+		t.Error("view should show waiting message")
+	}
+}
+
+func TestDevicePairing_RenderJoin(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.SetJoinMode()
+	dp.Init()
+
+	view := dp.Render(80, 24)
+	if !strings.Contains(view, "Enter pairing code") {
+		t.Error("view should contain input title")
+	}
+	if !strings.Contains(view, "Join") {
+		t.Error("view should contain Join button")
+	}
+	if !strings.Contains(view, "Cancel") {
+		t.Error("view should contain Cancel button")
+	}
+}
+
+func TestDevicePairing_RenderError(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
+	dp.SetInitiated("123456", "secret")
+	dp.SetError("rate limited")
+
+	view := dp.Render(80, 24)
+	if !strings.Contains(view, "rate limited") {
+		t.Error("view should contain error message")
+	}
+}
+
+func TestDevicePairing_RenderJoinError(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.SetJoinMode()
+	dp.SetError("invalid key")
+	dp.Init()
+
+	view := dp.Render(80, 24)
+	if !strings.Contains(view, "invalid key") {
+		t.Error("view should contain error message in join mode")
+	}
+}
+
+func TestDevicePairing_InitReturnsNilForInitiateMode(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.mode = PairModeInitiate
+
+	cmd := dp.Init()
+	if cmd != nil {
+		t.Error("expected nil cmd for initiate mode Init()")
+	}
+}
+
+func TestDevicePairing_InitReturnsCmdForJoinMode(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.SetJoinMode()
+
+	cmd := dp.Init()
+	// huh forms return an init command for setting up field focus.
+	if cmd == nil {
+		t.Error("expected non-nil cmd for join mode Init()")
+	}
+}
+
+func TestDevicePairing_SetJoinModeRebuildsForm(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.joinKey = "999999"
+	dp.SetJoinMode()
+
+	if dp.joinKey != "" {
+		t.Error("expected joinKey to be reset after SetJoinMode")
+	}
+}
+
+func TestDevicePairing_GenerateQRNoPairingURL(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	// No PairingURL function set.
+	dp.SetInitiated("123456", "secret")
+
+	if dp.qrString != "" {
+		t.Error("expected empty qrString when PairingURL is nil")
+	}
+}
+
+func TestDevicePairing_GenerateQREmptyKey(t *testing.T) {
+	dp := NewDevicePairing(DefaultTheme())
+	dp.PairingURL = func(key string) string { return "https://example.com/pair?key=" + key }
+	dp.pairKey = ""
+	dp.generateQR()
+
+	if dp.qrString != "" {
+		t.Error("expected empty qrString for empty pairKey")
 	}
 }

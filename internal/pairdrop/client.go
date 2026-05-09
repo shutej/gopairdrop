@@ -65,7 +65,10 @@ type ClientEvents struct {
 	PublicRoomIDInvalid      chan PublicRoomIDInvalid
 	PairDeviceJoinKeyInvalid chan PairDeviceJoinKeyInvalid
 	JoinKeyRateLimit         chan JoinKeyRateLimit
+	SecretRoomDeleted        chan SecretRoomDeleted
+	RoomSecretRegenerated    chan RoomSecretRegenerated
 	Signal                   chan Signal
+	Request                  chan Request
 	Progress                 chan Progress
 	FileTransferComplete     chan FileTransferComplete
 	MessageTransferComplete  chan MessageTransferComplete
@@ -97,7 +100,10 @@ func defaultEvents() ClientEvents {
 		PublicRoomIDInvalid:      makeCh[PublicRoomIDInvalid](),
 		PairDeviceJoinKeyInvalid: makeCh[PairDeviceJoinKeyInvalid](),
 		JoinKeyRateLimit:         makeCh[JoinKeyRateLimit](),
+		SecretRoomDeleted:        makeCh[SecretRoomDeleted](),
+		RoomSecretRegenerated:    makeCh[RoomSecretRegenerated](),
 		Signal:                   makeCh[Signal](),
+		Request:                  makeCh[Request](),
 		Progress:                 makeCh[Progress](),
 		FileTransferComplete:     makeCh[FileTransferComplete](),
 		MessageTransferComplete:  makeCh[MessageTransferComplete](),
@@ -280,6 +286,28 @@ func (c *Client) LeavePublicRoom() error {
 	return c.Send(map[string]string{"type": string(MessageLeavePublicRoom)})
 }
 
+// SendRoomSecrets sends stored room secrets to the server to join secret rooms.
+func (c *Client) SendRoomSecrets(secrets []string) error {
+	if len(secrets) == 0 {
+		return nil
+	}
+	return c.Send(RoomSecrets{
+		Type:        MessageRoomSecrets,
+		RoomSecrets: secrets,
+	})
+}
+
+// SendRoomSecretsDeleted tells the server to forget the given room secrets.
+func (c *Client) SendRoomSecretsDeleted(secrets []string) error {
+	if len(secrets) == 0 {
+		return nil
+	}
+	return c.Send(RoomSecretsDeleted{
+		Type:        MessageRoomSecretsDeleted,
+		RoomSecrets: secrets,
+	})
+}
+
 // PairDeviceInitiate starts the device pairing flow.
 func (c *Client) PairDeviceInitiate() error {
 	return c.Send(map[string]string{"type": string(MessagePairDeviceInitiate)})
@@ -375,6 +403,14 @@ func (c *Client) SendText(text string) error {
 	return c.Send(Text{
 		Type: MessageText,
 		Text: encoded,
+	})
+}
+
+// SendDisplayNameChanged sends a display name change to the server.
+func (c *Client) SendDisplayNameChanged(displayName string) error {
+	return c.Send(DisplayNameChanged{
+		Type:        MessageDisplayNameChanged,
+		DisplayName: displayName,
 	})
 }
 
@@ -509,9 +545,24 @@ func (c *Client) dispatch(msg any) {
 		case c.events.JoinKeyRateLimit <- *m:
 		default:
 		}
+	case *SecretRoomDeleted:
+		select {
+		case c.events.SecretRoomDeleted <- *m:
+		default:
+		}
+	case *RoomSecretRegenerated:
+		select {
+		case c.events.RoomSecretRegenerated <- *m:
+		default:
+		}
 	case *Signal:
 		select {
 		case c.events.Signal <- *m:
+		default:
+		}
+	case *Request:
+		select {
+		case c.events.Request <- *m:
 		default:
 		}
 	case *Progress:

@@ -105,6 +105,16 @@ func TestPeerManager_HandleSignal_EmptySenderID(t *testing.T) {
 	}
 }
 
+func TestPeerManager_GetPeerConn_Nonexistent(t *testing.T) {
+	mock := &mockSignalingClient{}
+	pm := NewPeerManager(mock, quietLogger())
+
+	conn := pm.GetPeerConn("does-not-exist")
+	if conn != nil {
+		t.Error("expected nil connection for nonexistent peer")
+	}
+}
+
 func TestRTCConfigFromWSConfig(t *testing.T) {
 	ws := WSConfig{
 		WSConfig: WSConfigDetails{

@@ -5,134 +5,208 @@ import (
 	"strings"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
+	"charm.land/bubbles/v2/progress"
 	"charm.land/lipgloss/v2"
 )
 
-// TransferProgress displays file transfer progress.
+// TransferProgress displays file transfer progress using bubbles/v2/progress
+// for the animated gradient bar. This is an imperative component — no
+// standalone tea.Model. The main App calls its methods directly.
 type TransferProgress struct {
-	theme     Theme
-	peerName  string
-	direction TransferDirection
-	files     []FileInfo
-	fileIndex int
-	progress  float64 // 0.0-1.0 for current file
-	bytesDone int64
-	totalSize int64
-	startTime time.Time
-	status    TransferStatus
-	errMsg    string
-	width     int
-	height    int
+	progress        progress.Model
+	overallProgress progress.Model
+	theme           Theme
 
-	OnCancel func()
+	// Transfer metadata.
+	sending  bool
+	peerName string
+
+	// Current file state.
+	fileIdx          int
+	fileName         string
+	bytesTransferred int64
+	totalBytes       int64
+
+	// Multi-file overall progress.
+	overallCurrent int
+	overallTotal   int
+
+	// Speed calculation.
+	startTime      time.Time
+	lastSpeedTime  time.Time
+	lastSpeedBytes int64
+	currentSpeed   float64 // bytes per second, smoothed
+
+	// Status.
+	status TransferStatus
+	errMsg string
 }
 
 // NewTransferProgress creates a new TransferProgress component.
-func NewTransferProgress(theme Theme, peerName string, direction TransferDirection, files []FileInfo, totalSize int64) *TransferProgress {
+func NewTransferProgress(theme Theme) *TransferProgress {
+	bar := progress.New(
+		progress.WithColors(theme.Primary, theme.Success),
+		progress.WithoutPercentage(),
+	)
+	overallBar := progress.New(
+		progress.WithColors(theme.Dim, theme.Primary),
+		progress.WithoutPercentage(),
+	)
 	return &TransferProgress{
-		theme:     theme,
-		peerName:  peerName,
-		direction: direction,
-		files:     files,
-		totalSize: totalSize,
-		startTime: time.Now(),
-		status:    StatusInProgress,
+		progress:        bar,
+		overallProgress: overallBar,
+		theme:           theme,
+		startTime:       time.Now(),
+		lastSpeedTime:   time.Now(),
+		status:          StatusInProgress,
+		overallTotal:    1,
 	}
 }
 
-// Update handles messages for TransferProgress.
-func (tp *TransferProgress) Update(msg tea.Msg) (*TransferProgress, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		tp.width = msg.Width
-		tp.height = msg.Height
-		return tp, nil
-	case tea.KeyPressMsg:
-		if msg.String() == "esc" && tp.OnCancel != nil {
-			tp.OnCancel()
-		}
-		return tp, nil
-	}
-	return tp, nil
+// SetDirection sets whether we are sending or receiving.
+func (t *TransferProgress) SetDirection(sending bool) {
+	t.sending = sending
 }
 
-// SetProgress updates the progress state.
-func (tp *TransferProgress) SetProgress(fileIndex int, progress float64, bytesDone int64) {
-	tp.fileIndex = fileIndex
-	tp.progress = progress
-	tp.bytesDone = bytesDone
+// SetPeerName sets the remote peer's display name.
+func (t *TransferProgress) SetPeerName(name string) {
+	t.peerName = name
+}
+
+// UpdateProgress updates the current file transfer state.
+func (t *TransferProgress) UpdateProgress(fileIdx int, fileName string, bytesTransferred, totalBytes int64) {
+	t.fileIdx = fileIdx
+	t.fileName = fileName
+	t.bytesTransferred = bytesTransferred
+	t.totalBytes = totalBytes
+	t.updateSpeed()
+}
+
+// SetOverallProgress sets multi-file progress counters.
+func (t *TransferProgress) SetOverallProgress(current, total int) {
+	t.overallCurrent = current
+	t.overallTotal = total
 }
 
 // SetComplete marks the transfer as complete.
-func (tp *TransferProgress) SetComplete() {
-	tp.status = StatusComplete
-	tp.progress = 1.0
-	tp.bytesDone = tp.totalSize
+func (t *TransferProgress) SetComplete() {
+	t.status = StatusComplete
+	t.bytesTransferred = t.totalBytes
 }
 
-// SetFailed marks the transfer as failed.
-func (tp *TransferProgress) SetFailed(err string) {
-	tp.status = StatusFailed
-	tp.errMsg = err
+// SetFailed marks the transfer as failed with an error message.
+func (t *TransferProgress) SetFailed(err string) {
+	t.status = StatusFailed
+	t.errMsg = err
 }
 
-// View renders the TransferProgress component.
-func (tp *TransferProgress) View() string {
-	const contentWidth = 44
-
-	dirWord := "Sending to"
-	if tp.direction == DirRecv {
-		dirWord = "Receiving from"
-	}
+// Render renders the transfer progress view at the given width.
+func (t *TransferProgress) Render(width int) string {
+	barWidth := DialogContentWidth - 4 // account for box padding and borders
+	t.progress.SetWidth(barWidth)
+	t.overallProgress.SetWidth(barWidth)
 
 	var sb strings.Builder
 
-	title := fmt.Sprintf("%s %s", dirWord, truncate(tp.peerName, 25))
+	// Direction + peer name header.
+	dirWord := "Sending to"
+	if !t.sending {
+		dirWord = "Receiving from"
+	}
+	title := fmt.Sprintf("%s %s", dirWord, truncate(t.peerName, 25))
 	sb.WriteString(lipgloss.NewStyle().Bold(true).Render(title) + "\n\n")
 
-	// Current file
-	fileName := ""
-	if tp.fileIndex < len(tp.files) {
-		fileName = tp.files[tp.fileIndex].Name
+	// Current file name + index.
+	displayName := t.fileName
+	if displayName == "" {
+		displayName = "..."
 	}
-	sb.WriteString(fmt.Sprintf("%s (%d of %d)\n", truncate(fileName, contentWidth-16), tp.fileIndex+1, len(tp.files)))
-
-	// Progress bar
-	bar := renderProgressBar(tp.progress)
-	sb.WriteString(fmt.Sprintf("%s %d%%\n", bar, int(tp.progress*100)))
-
-	// Size and speed
-	elapsed := time.Since(tp.startTime).Seconds()
-	var speedStr string
-	if elapsed > 0.1 && tp.bytesDone > 0 {
-		speed := float64(tp.bytesDone) / elapsed
-		speedStr = sizeSuffix(int64(speed)) + "/s"
+	if t.overallTotal > 1 {
+		sb.WriteString(fmt.Sprintf("%s (%d of %d)\n", truncate(displayName, DialogContentWidth-16), t.fileIdx+1, t.overallTotal))
+	} else {
+		sb.WriteString(truncate(displayName, DialogContentWidth-4) + "\n")
 	}
-	sizeLine := fmt.Sprintf("%s / %s", sizeSuffix(tp.bytesDone), sizeSuffix(tp.totalSize))
-	if speedStr != "" {
-		sizeLine += "  ~  " + speedStr
+
+	// Per-file progress bar with percentage.
+	pct := t.filePercent()
+	sb.WriteString(t.progress.ViewAs(pct) + fmt.Sprintf(" %d%%\n", int(pct*100)))
+
+	// Bytes transferred / total + speed.
+	sizeLine := fmt.Sprintf("%s / %s", sizeSuffix(t.bytesTransferred), sizeSuffix(t.totalBytes))
+	if speedStr := t.speedString(); speedStr != "" {
+		sizeLine += "  " + speedStr
 	}
 	sb.WriteString(sizeLine + "\n")
 
-	// Overall progress (for multi-file)
-	if len(tp.files) > 1 {
-		overallPct := float64(0)
-		if tp.totalSize > 0 {
-			overallPct = float64(tp.bytesDone) / float64(tp.totalSize)
-		}
-		sb.WriteString(fmt.Sprintf("\nOverall: %d%%\n", int(overallPct*100)))
-		overallBar := renderProgressBar(overallPct)
-		sb.WriteString(fmt.Sprintf("%s %s / %s\n", overallBar, sizeSuffix(tp.bytesDone), sizeSuffix(tp.totalSize)))
+	// Overall progress for multi-file transfers.
+	if t.overallTotal > 1 {
+		overallPct := t.overallPercent()
+		sb.WriteString(fmt.Sprintf("\nOverall: %d/%d files  %d%%\n", t.overallCurrent, t.overallTotal, int(overallPct*100)))
+		sb.WriteString(t.overallProgress.ViewAs(overallPct) + "\n")
 	}
 
-	// Status
-	switch tp.status {
+	// Status messages.
+	switch t.status {
 	case StatusComplete:
-		sb.WriteString("\n" + lipgloss.NewStyle().Foreground(tp.theme.Success).Render("✓ Transfer complete!"))
+		sb.WriteString("\n" + lipgloss.NewStyle().Foreground(t.theme.Success).Render("✓ Transfer complete!"))
 	case StatusFailed:
-		sb.WriteString("\n" + tp.theme.ErrorStyle.Render(fmt.Sprintf("✗ %s", tp.errMsg)))
+		sb.WriteString("\n" + t.theme.ErrorStyle.Render(fmt.Sprintf("✗ %s", t.errMsg)))
 	}
 
-	return tp.theme.boxStyle(contentWidth).Render(sb.String())
+	return t.theme.boxStyle(DialogContentWidth).Render(sb.String())
+}
+
+// filePercent returns the current file progress as 0.0-1.0.
+func (t *TransferProgress) filePercent() float64 {
+	if t.totalBytes <= 0 {
+		return 0
+	}
+	pct := float64(t.bytesTransferred) / float64(t.totalBytes)
+	if pct > 1 {
+		pct = 1
+	}
+	return pct
+}
+
+// overallPercent returns the overall multi-file progress as 0.0-1.0.
+func (t *TransferProgress) overallPercent() float64 {
+	if t.overallTotal <= 0 {
+		return 0
+	}
+	return float64(t.overallCurrent) / float64(t.overallTotal)
+}
+
+// updateSpeed recalculates transfer speed using an exponential moving average
+// sampled every 500ms to avoid jitter.
+func (t *TransferProgress) updateSpeed() {
+	now := time.Now()
+	elapsed := now.Sub(t.lastSpeedTime).Seconds()
+	if elapsed < 0.5 {
+		return
+	}
+
+	bytesDelta := t.bytesTransferred - t.lastSpeedBytes
+	if bytesDelta < 0 {
+		bytesDelta = 0
+	}
+	instantSpeed := float64(bytesDelta) / elapsed
+
+	// Exponential moving average (α=0.3 for smoothing).
+	if t.currentSpeed == 0 {
+		t.currentSpeed = instantSpeed
+	} else {
+		t.currentSpeed = 0.3*instantSpeed + 0.7*t.currentSpeed
+	}
+
+	t.lastSpeedTime = now
+	t.lastSpeedBytes = t.bytesTransferred
+}
+
+// speedString returns a formatted speed string like "1.5MB/s", or "" if
+// not enough data has been collected.
+func (t *TransferProgress) speedString() string {
+	if t.currentSpeed < 1 {
+		return ""
+	}
+	return sizeSuffix(int64(t.currentSpeed)) + "/s"
 }

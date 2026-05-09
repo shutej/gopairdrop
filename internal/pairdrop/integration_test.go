@@ -12,7 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-		"fmt"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -773,6 +773,7 @@ func TestIntegration_FileTransfer(t *testing.T) {
 
 	t.Logf("file transfer complete: %d bytes transferred, hash=%x", len(receivedData), receivedHash)
 }
+
 // deref returns the value of a pointer, or empty string if nil.
 func deref(s *string) string {
 	if s == nil {

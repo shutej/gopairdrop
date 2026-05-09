@@ -5,100 +5,157 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
+	"charm.land/huh/v2"
 )
 
+// TransferRequestDialogID is the unique identifier for TransferRequest dialogs.
+const TransferRequestDialogID = "transfer-request"
+
 // TransferRequest is a dialog to accept/reject an incoming file transfer.
+// It uses huh.Form with huh.Confirm for the accept/reject interaction.
 type TransferRequest struct {
 	theme     Theme
 	peerName  string
 	files     []FileInfo
 	totalSize int64
-	focusBtn  int // 0=accept, 1=reject
 	width     int
 	height    int
 
-	OnAccept func()
-	OnReject func()
+	form    *huh.Form
+	initCmd tea.Cmd
+
+	accepted bool
 }
 
 // NewTransferRequest creates a new TransferRequest dialog.
 func NewTransferRequest(theme Theme, peerName string, files []FileInfo, totalSize int64) *TransferRequest {
-	return &TransferRequest{
+	tr := &TransferRequest{
 		theme:     theme,
 		peerName:  peerName,
 		files:     files,
 		totalSize: totalSize,
+		accepted:  true, // Default to accept button focused.
 	}
+	tr.form = huh.NewForm(
+		huh.NewGroup(
+			huh.NewConfirm().
+				Title(fmt.Sprintf("Incoming transfer from %s", peerName)).
+				Description(formatFileList(files, totalSize)).
+				Affirmative("Accept").
+				Negative("Reject").
+				Value(&tr.accepted),
+		),
+	).WithShowHelp(false)
+	// Init the form to focus the first field (required for rendering).
+	// The returned command handles window size requests and is returned
+	// separately via Init() for the app to process.
+	tr.initCmd = tr.form.Init()
+	return tr
 }
 
-// Update handles messages for the TransferRequest dialog.
-func (tr *TransferRequest) Update(msg tea.Msg) (*TransferRequest, tea.Cmd) {
+// formatFileList builds the description string for the confirm dialog.
+func formatFileList(files []FileInfo, totalSize int64) string {
+	var sb strings.Builder
+	maxFiles := 5
+	for i, f := range files {
+		if i >= maxFiles {
+			sb.WriteString(fmt.Sprintf("  ... and %d more\n", len(files)-maxFiles))
+			break
+		}
+		sb.WriteString(fmt.Sprintf("  %s  %s\n", truncate(f.Name, 28), sizeSuffix(f.Size)))
+	}
+	totalLine := fmt.Sprintf("Total: %d file", len(files))
+	if len(files) != 1 {
+		totalLine += "s"
+	}
+	totalLine += ", " + sizeSuffix(totalSize)
+	sb.WriteString(totalLine)
+	return sb.String()
+}
+
+// Init returns the form's init command for the app to process.
+func (tr *TransferRequest) Init() tea.Cmd {
+	return tr.initCmd
+}
+
+// ID implements Dialog.
+func (tr *TransferRequest) ID() string {
+	return TransferRequestDialogID
+}
+
+// HandleMsg processes a tea.Msg and returns an Action (or nil).
+func (tr *TransferRequest) HandleMsg(msg tea.Msg) Action {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		tr.width = msg.Width
 		tr.height = msg.Height
-		return tr, nil
+		return nil
 	case tea.KeyPressMsg:
-		return tr.handleKey(msg)
-	}
-	return tr, nil
-}
-
-func (tr *TransferRequest) handleKey(msg tea.KeyPressMsg) (*TransferRequest, tea.Cmd) {
-	switch msg.String() {
-	case "tab":
-		tr.focusBtn = (tr.focusBtn + 1) % 2
-	case "shift+tab":
-		tr.focusBtn = (tr.focusBtn + 1) % 2
-	case "enter":
-		if tr.focusBtn == 0 && tr.OnAccept != nil {
-			tr.OnAccept()
-		} else if tr.focusBtn == 1 && tr.OnReject != nil {
-			tr.OnReject()
-		}
-	case "esc":
-		if tr.OnReject != nil {
-			tr.OnReject()
+		if msg.String() == "esc" {
+			return ActionRejectTransfer{}
 		}
 	}
-	return tr, nil
-}
 
-// View renders the TransferRequest dialog.
-func (tr *TransferRequest) View() string {
-	const contentWidth = 44
+	model, cmd := tr.form.Update(msg)
+	if f, ok := model.(*huh.Form); ok {
+		tr.form = f
+	}
 
-	var sb strings.Builder
-
-	title := lipgloss.NewStyle().Bold(true).Render("Incoming File Transfer")
-	sb.WriteString(title + "\n\n")
-
-	sb.WriteString(fmt.Sprintf("From: %s\n", truncate(tr.peerName, contentWidth-8)))
-	sb.WriteString("\n")
-
-	sb.WriteString("Files:\n")
-	maxFiles := 5
-	for i, f := range tr.files {
-		if i >= maxFiles {
-			sb.WriteString(fmt.Sprintf("  ... and %d more\n", len(tr.files)-maxFiles))
+	// Drain any internal huh commands (e.g. nextFieldMsg).
+	for cmd != nil && tr.form.State != huh.StateCompleted && tr.form.State != huh.StateAborted {
+		next := cmd()
+		if next == nil {
 			break
 		}
-		sb.WriteString(fmt.Sprintf("  %s  %s\n", truncate(f.Name, contentWidth-16), sizeSuffix(f.Size)))
+		model, cmd = tr.form.Update(next)
+		if f, ok := model.(*huh.Form); ok {
+			tr.form = f
+		}
 	}
 
-	sb.WriteString("\n")
-	totalLine := fmt.Sprintf("Total: %d file", len(tr.files))
-	if len(tr.files) != 1 {
-		totalLine += "s"
+	if tr.form.State == huh.StateCompleted {
+		if tr.accepted {
+			return ActionAcceptTransfer{}
+		}
+		return ActionRejectTransfer{}
 	}
-	totalLine += ", " + sizeSuffix(tr.totalSize)
-	sb.WriteString(totalLine + "\n\n")
+	if tr.form.State == huh.StateAborted {
+		return ActionRejectTransfer{}
+	}
 
-	// Buttons
-	acceptBtn := Button{Label: "ACCEPT", Active: tr.focusBtn == 0}
-	rejectBtn := Button{Label: "REJECT", Active: tr.focusBtn == 1}
-	sb.WriteString(Buttons([]Button{acceptBtn, rejectBtn}, tr.theme.Buttons, contentWidth-2))
+	return nil
+}
 
-	return tr.theme.boxStyle(contentWidth).Render(sb.String())
+// Update forwards non-key messages to the huh form for internal state management.
+func (tr *TransferRequest) Update(msg tea.Msg) (*TransferRequest, tea.Cmd) {
+	model, cmd := tr.form.Update(msg)
+	if f, ok := model.(*huh.Form); ok {
+		tr.form = f
+	}
+	return tr, cmd
+}
+
+// HandleMouseClick handles a mouse click at component-relative coordinates.
+// Returns an Action if the click was consumed, nil otherwise.
+func (tr *TransferRequest) HandleMouseClick(x, y int) Action {
+	hit := DialogButtonHitTest(tr.view(), 2, DialogContentWidth-2, x, y, boxContentOffset, 1)
+	switch hit {
+	case 0:
+		return ActionAcceptTransfer{}
+	case 1:
+		return ActionRejectTransfer{}
+	}
+	return nil
+}
+
+// Render implements Dialog.
+func (tr *TransferRequest) Render(width, height int) string {
+	tr.width = width
+	tr.height = height
+	return tr.view()
+}
+
+// view renders the TransferRequest dialog content.
+func (tr *TransferRequest) view() string {
+	return tr.theme.boxStyle(DialogContentWidth).Render(tr.form.View())
 }

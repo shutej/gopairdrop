@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gopairdrop/gopairdrop/internal/pairdrop"
+	"github.com/gopairdrop/gopairdrop/internal/pairdrop/transfer"
 	"github.com/gopairdrop/gopairdrop/internal/tui"
 )
 
@@ -17,15 +19,26 @@ func main() {
 		Level: slog.LevelWarn,
 	}))
 
+	// Initialize paired device persistence.
+	storePath, err := pairdrop.DefaultStorePath()
+	if err != nil {
+		logger.Warn("failed to determine config path, paired devices disabled", "error", err)
+	}
+	var store pairdrop.PairedDeviceStore
+	if storePath != "" {
+		store = pairdrop.NewJSONPairedDeviceStore(storePath)
+	}
+
 	events := pairdrop.DefaultEventsFunc()
 	client := pairdrop.NewClient(pairdrop.DefaultServer, events, logger)
 
 	app := tui.NewApp()
+	app.SetLogger(logger)
 	app.SetConnectionStatus(tui.StatusConnecting)
 	app.PairingURLFunc = pairdrop.DefaultServer.PairingURL
 	app.RoomURLFunc = pairdrop.DefaultServer.RoomURL
 
-	wireAppCallbacks(app, client, logger)
+	wireAppCallbacks(app, client, store, logger)
 
 	if err := client.Connect(); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to connect: %v\n", err)
@@ -33,7 +46,7 @@ func main() {
 	}
 	defer client.Close()
 
-	go bridgeEvents(app, client, logger)
+	go bridgeEvents(app, client, store, logger)
 
 	p := tea.NewProgram(app)
 	if _, err := p.Run(); err != nil {
@@ -43,7 +56,9 @@ func main() {
 }
 
 // wireAppCallbacks sets callbacks on the App that call the PairDrop protocol.
-func wireAppCallbacks(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
+// Transfer-related callbacks (OnSendFiles, OnAcceptTransfer, OnRejectTransfer)
+// are wired in bridgeEvents where the TransferManager is available.
+func wireAppCallbacks(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger) {
 	app.OnCreateRoom = func() {
 		if err := client.CreatePublicRoom(); err != nil {
 			logger.Warn("failed to create public room", "error", err)
@@ -78,6 +93,40 @@ func wireAppCallbacks(app *tui.App, client *pairdrop.Client, logger *slog.Logger
 			logger.Warn("failed to cancel pairing", "error", err)
 		}
 	}
+	app.OnUnpairDevice = func(roomSecret string) {
+		if store != nil {
+			if err := store.Remove(roomSecret); err != nil {
+				logger.Warn("failed to remove paired device", "error", err)
+			}
+		}
+		if err := client.SendRoomSecretsDeleted([]string{roomSecret}); err != nil {
+			logger.Warn("failed to send room-secrets-deleted", "error", err)
+		}
+	}
+	app.OnToggleAutoAccept = func(roomSecret string, enabled bool) {
+		if store != nil {
+			if err := store.SetAutoAccept(roomSecret, enabled); err != nil {
+				logger.Warn("failed to update auto-accept", "error", err)
+			}
+		}
+	}
+	app.OnLoadPairedDevices = func() []tui.PairedDevice {
+		if store == nil {
+			return nil
+		}
+		devices, err := store.Load()
+		if err != nil {
+			logger.Warn("failed to load paired devices", "error", err)
+			return nil
+		}
+		return devices
+	}
+	app.OnChangeDisplayName = func(name string) {
+		if err := client.SendDisplayNameChanged(name); err != nil {
+			logger.Warn("failed to change display name", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to change display name: %v", err)
+		}
+	}
 	app.OnSendText = func(peerID string, text string) {
 		if err := client.SendText(text); err != nil {
 			logger.Warn("failed to send text", "error", err)
@@ -86,31 +135,151 @@ func wireAppCallbacks(app *tui.App, client *pairdrop.Client, logger *slog.Logger
 			app.Send(tui.TextSentMsg{PeerID: peerID})
 		}
 	}
+}
+
+// transferState tracks the active transfer context across goroutines.
+type transferState struct {
+	mu       sync.Mutex
+	peerID   string
+	peerName string
+	files    []tui.FileInfo
+	dir      tui.TransferDirection
+}
+
+func (ts *transferState) set(peerID, peerName string, files []tui.FileInfo, dir tui.TransferDirection) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.peerID = peerID
+	ts.peerName = peerName
+	ts.files = files
+	ts.dir = dir
+}
+
+func (ts *transferState) get() (string, string, []tui.FileInfo, tui.TransferDirection) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return ts.peerID, ts.peerName, ts.files, ts.dir
+}
+
+func (ts *transferState) clear() {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	ts.peerID = ""
+	ts.peerName = ""
+	ts.files = nil
+	ts.dir = 0
+}
+
+func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger) {
+	events := client.Events()
+	pm := pairdrop.NewPeerManager(client, logger)
+	defer pm.Close()
+
+	// Track peer names so we can label paired devices and resolve display
+	// names without touching the TUI's peer list (which lives on a different
+	// goroutine).
+	peerNames := make(map[string]pairdrop.PeerName)
+	resolveName := func(peerID string) string {
+		if n, ok := peerNames[peerID]; ok {
+			return n.DisplayName
+		}
+		return "A peer"
+	}
+
+	tm := transfer.NewTransferManager(client, logger)
+
+	// Resolve the download directory for received files.
+	downloadDir, err := transfer.DefaultDownloadDir()
+	if err != nil {
+		logger.Warn("failed to determine download directory, using current directory", "error", err)
+		downloadDir = "."
+	}
+	tm.SetSaveDir(downloadDir)
+
+	active := &transferState{}
+
+	// Wire PeerManager data channel messages to TransferManager.
+	pm.OnDataReceived = func(peerID string, data []byte) {
+		tm.HandleDataMessage(data)
+	}
+
+	// Wire progress callback to send TUI messages.
+	tm.SetProgressCallback(func(fileIndex, fileTotal int, fileName string, progress float64) {
+		app.Send(tui.TransferProgressMsg{
+			FileIndex: fileIndex,
+			FileTotal: fileTotal,
+			FileName:  fileName,
+			Progress:  progress,
+		})
+	})
+
+	// Wire transfer callbacks that require TransferManager.
+	app.OnSendFiles = func(peerID string, paths []string) {
+		conn := pm.GetPeerConn(peerID)
+		if conn == nil {
+			logger.Warn("no WebRTC connection to peer", "peer", peerID)
+			app.AddMessage(tui.RoleError, "No connection to peer")
+			return
+		}
+		tm.SetConnection(conn)
+
+		// Build file info for tracking.
+		files := make([]tui.FileInfo, len(paths))
+		for i, p := range paths {
+			info, err := os.Stat(p)
+			if err != nil {
+				files[i] = tui.FileInfo{Name: p}
+			} else {
+				files[i] = tui.FileInfo{Name: info.Name(), Size: info.Size()}
+			}
+		}
+
+		peerName := resolveName(peerID)
+		active.set(peerID, peerName, files, tui.DirSend)
+
+		if err := tm.SendFiles(peerID, paths); err != nil {
+			logger.Warn("failed to send files", "error", err)
+			app.AddMessage(tui.RoleError, "Failed to send files: %v", err)
+			active.clear()
+			return
+		}
+		logger.Info("file transfer request sent", "peer", peerID, "files", len(paths))
+	}
+
 	app.OnAcceptTransfer = func(peerID string) {
-		if err := client.SendFilesTransferResponse(true, ""); err != nil {
+		// Tell the transfer manager about the incoming transfer size so
+		// it can report meaningful progress.
+		_, _, files, _ := active.get()
+		var totalSize int64
+		for _, f := range files {
+			totalSize += f.Size
+		}
+		tm.SetRecvMeta(totalSize, len(files))
+
+		if err := tm.AcceptTransfer(peerID); err != nil {
 			logger.Warn("failed to accept transfer", "error", err)
 			app.AddMessage(tui.RoleError, "Failed to accept transfer: %v", err)
 		}
 	}
+
 	app.OnRejectTransfer = func(peerID string) {
-		if err := client.SendFilesTransferResponse(false, ""); err != nil {
+		if err := tm.RejectTransfer(peerID, ""); err != nil {
 			logger.Warn("failed to reject transfer", "error", err)
 		}
+		active.clear()
 	}
-	app.OnSendFiles = func(peerID string, paths []string) {
-		// File sending requires a WebRTC data channel to the peer.
-		// The PeerManager handles the connection; actual file transfer
-		// will be handled via the transfer.TransferManager once data
-		// channels are fully wired.
-		logger.Info("file send requested", "peer", peerID, "files", len(paths))
-		app.AddMessage(tui.RoleInfo, "Preparing to send %d file(s)...", len(paths))
-	}
-}
 
-func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
-	events := client.Events()
-	pm := pairdrop.NewPeerManager(client, logger)
-	defer pm.Close()
+	app.OnCancelTransfer = func(peerID string) {
+		if peerID == "" {
+			peerID, _, _, _ = active.get()
+		}
+		tm.CancelTransfer(peerID)
+		active.clear()
+		app.Send(tui.TransferFailedMsg{
+			PeerID: peerID,
+			Error:  "Transfer canceled",
+		})
+	}
 
 	// Consume ws-config to get ICE server configuration.
 	select {
@@ -136,33 +305,48 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
 				app.AddMessage(tui.RoleError, "Failed to join IP room: %v", err)
 			}
 
+			// Send stored room secrets to rejoin paired device rooms.
+			if store != nil {
+				secrets, err := store.Secrets()
+				if err != nil {
+					logger.Warn("failed to load room secrets", "error", err)
+				} else if err := client.SendRoomSecrets(secrets); err != nil {
+					logger.Warn("failed to send room secrets", "error", err)
+				}
+			}
+
 		case dnc := <-events.DisplayNameChanged:
 			app.Send(tui.DisplayNameChangedMsg{
 				DisplayName: dnc.DisplayName,
 			})
 
 		case pj := <-events.PeerJoined:
+			peerNames[pj.Peer.ID] = pj.Peer.Name
 			app.Send(tui.PeerJoinedMsg{
 				Peer: tui.Peer{
 					ID:           pj.Peer.ID,
 					DisplayName:  pj.Peer.Name.DisplayName,
 					DeviceName:   pj.Peer.Name.DeviceName,
 					RTCSupported: pj.Peer.RTCSupported,
+					RoomType:     pj.RoomType,
 				},
 			})
 
 		case pl := <-events.PeerLeft:
+			delete(peerNames, pl.PeerID)
 			app.Send(tui.PeerLeftMsg{PeerID: pl.PeerID})
 			pm.RemovePeer(pl.PeerID)
 
 		case ps := <-events.Peers:
 			peers := make([]tui.Peer, len(ps.Peers))
 			for i, p := range ps.Peers {
+				peerNames[p.ID] = p.Name
 				peers[i] = tui.Peer{
 					ID:           p.ID,
 					DisplayName:  p.Name.DisplayName,
 					DeviceName:   p.Name.DeviceName,
 					RTCSupported: p.RTCSupported,
+					RoomType:     ps.RoomType,
 				}
 			}
 			app.Send(tui.PeersMsg{Peers: peers})
@@ -207,6 +391,19 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
 				PeerID:     pj.PeerID,
 			})
 
+			// Persist the newly paired device.
+			if store != nil {
+				name := peerNames[pj.PeerID]
+				device := pairdrop.PairedDevice{
+					DisplayName: name.DisplayName,
+					DeviceName:  name.DeviceName,
+					RoomSecret:  pj.RoomSecret,
+				}
+				if err := store.Add(device); err != nil {
+					logger.Warn("failed to persist paired device", "error", err)
+				}
+			}
+
 		case <-events.PairDeviceCanceled:
 			app.Send(tui.PairingCanceledMsg{})
 
@@ -216,21 +413,106 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, logger *slog.Logger) {
 		case <-events.JoinKeyRateLimit:
 			app.Send(tui.PairingRateLimitMsg{})
 
+		// --- Paired device room events ---
+		case srd := <-events.SecretRoomDeleted:
+			if store != nil {
+				if err := store.Remove(srd.RoomSecret); err != nil {
+					logger.Warn("failed to remove deleted secret room", "error", err)
+				}
+			}
+			app.Send(tui.SecretRoomDeletedMsg{RoomSecret: srd.RoomSecret})
+
+		case rsr := <-events.RoomSecretRegenerated:
+			if store != nil {
+				if err := store.UpdateSecret(rsr.OldRoomSecret, rsr.NewRoomSecret); err != nil {
+					logger.Warn("failed to update regenerated secret", "error", err)
+				}
+			}
+			app.Send(tui.RoomSecretRegeneratedMsg{
+				OldRoomSecret: rsr.OldRoomSecret,
+				NewRoomSecret: rsr.NewRoomSecret,
+			})
+
 		// --- Transfer events ---
+		case req := <-events.Request:
+			// Incoming transfer request from a remote peer.
+			files := make([]tui.FileInfo, len(req.Header))
+			for i, h := range req.Header {
+				files[i] = tui.FileInfo{
+					Name: h.Name,
+					MIME: h.MIME,
+					Size: h.Size,
+				}
+			}
+
+			// Resolve the requesting peer. In the PairDrop protocol,
+			// transfer requests arrive over the WebSocket relay. We use
+			// the peer with an active WebRTC connection as the sender.
+			peerID := tm.ActivePeerID()
+			if peerID == "" {
+				// Fallback: pick the first connected WebRTC peer.
+				ids := pm.PeerIDs()
+				if len(ids) > 0 {
+					peerID = ids[0]
+				}
+			}
+			peerName := resolveName(peerID)
+
+			active.set(peerID, peerName, files, tui.DirRecv)
+
+			app.Send(tui.TransferRequestMsg{
+				PeerID:    peerID,
+				PeerName:  peerName,
+				Files:     files,
+				TotalSize: req.TotalSize,
+			})
+
+		case resp := <-events.FilesTransferResponse:
+			if resp.Accepted {
+				// Peer accepted our transfer -- start sending files.
+				activePeerID, _, _, _ := active.get()
+				if activePeerID != "" {
+					go func() {
+						if err := tm.SendNextFile(activePeerID); err != nil {
+							logger.Warn("failed to send file", "error", err)
+							app.Send(tui.TransferFailedMsg{
+								PeerID: activePeerID,
+								Error:  err.Error(),
+							})
+						}
+					}()
+				}
+			} else {
+				activePeerID, _, _, _ := active.get()
+				app.Send(tui.TransferFailedMsg{
+					PeerID: activePeerID,
+					Error:  "Transfer rejected: " + resp.Reason,
+				})
+				active.clear()
+			}
+
 		case prog := <-events.Progress:
+			_, _, _, _ = active.get()
 			app.Send(tui.TransferProgressMsg{
 				Progress: prog.Progress,
 			})
 
 		case <-events.FileTransferComplete:
-			app.Send(tui.TransferCompleteMsg{})
+			// Per-file completion. Progress component will update on next
+			// progress message when the next file starts.
+			logger.Info("individual file transfer complete")
 
-		case resp := <-events.FilesTransferResponse:
-			if !resp.Accepted {
-				app.Send(tui.TransferFailedMsg{
-					Error: "Transfer rejected: " + resp.Reason,
-				})
-			}
+		case <-events.MessageTransferComplete:
+			// All files in the transfer are done.
+			peerID, peerName, files, dir := active.get()
+			app.Send(tui.TransferCompleteMsg{
+				PeerID:    peerID,
+				PeerName:  peerName,
+				Direction: dir,
+				Files:     files,
+				SaveDir:   tm.SaveDir(),
+			})
+			active.clear()
 
 		// --- Text events ---
 		case txt := <-events.Text:

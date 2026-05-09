@@ -1,35 +1,28 @@
 package tui
 
 import (
-	"fmt"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-// ToastItem is a single toast notification.
-type ToastItem struct {
-	ID      int
-	Text    string
-	Role    MessageRole
-	Expires time.Time
-}
+// DefaultToastTTL is the default time-to-live for toast messages.
+const DefaultToastTTL = 5 * time.Second
 
-// Toast manages auto-dismissing notifications.
+// Toast is a single-message status bar notification. Newest message wins;
+// setting a new message replaces the previous one. Messages auto-clear
+// after a TTL via tea.Tick.
 type Toast struct {
-	theme    Theme
-	items    []ToastItem
-	nextID   int
-	maxItems int
+	theme Theme
+	text  string
+	role  ToastRole
+	seq   int // Monotonic counter to ignore stale clear commands.
 }
 
-// NewToast creates a new Toast manager.
+// NewToast creates a new Toast.
 func NewToast() *Toast {
-	return &Toast{
-		maxItems: 3,
-	}
+	return &Toast{}
 }
 
 // SetTheme updates the theme used for rendering.
@@ -37,69 +30,45 @@ func (t *Toast) SetTheme(theme Theme) {
 	t.theme = theme
 }
 
-// Add adds a toast and returns a command that fires ToastExpiredMsg after duration.
-func (t *Toast) Add(text string, role MessageRole, duration time.Duration) tea.Cmd {
-	id := t.nextID
-	t.nextID++
-	item := ToastItem{
-		ID:      id,
-		Text:    text,
-		Role:    role,
-		Expires: time.Now().Add(duration),
-	}
-	t.items = append(t.items, item)
-
-	// Trim oldest if over max.
-	if len(t.items) > t.maxItems {
-		t.items = t.items[len(t.items)-t.maxItems:]
-	}
-
-	return tea.Tick(duration, func(time.Time) tea.Msg {
-		return ToastExpiredMsg{ID: id}
+// SetMessage sets the current toast message and returns a tea.Cmd that will
+// fire ToastExpiredMsg after the given TTL. Calling SetMessage again before
+// the TTL expires replaces the message; the old timer's ToastExpiredMsg will
+// be ignored because its sequence number won't match.
+func (t *Toast) SetMessage(text string, role ToastRole) tea.Cmd {
+	t.text = text
+	t.role = role
+	t.seq++
+	seq := t.seq
+	return tea.Tick(DefaultToastTTL, func(time.Time) tea.Msg {
+		return ToastExpiredMsg{Seq: seq}
 	})
 }
 
-// HandleExpired removes the toast with the given ID.
-func (t *Toast) HandleExpired(id int) {
-	for i, item := range t.items {
-		if item.ID == id {
-			t.items = append(t.items[:i], t.items[i+1:]...)
-			return
-		}
+// Clear removes the current message.
+func (t *Toast) Clear() {
+	t.text = ""
+}
+
+// HandleExpired clears the message only if the sequence number matches,
+// preventing a stale timer from clearing a newer message.
+func (t *Toast) HandleExpired(seq int) {
+	if seq == t.seq {
+		t.Clear()
 	}
 }
 
-// View renders the visible toasts for the given width.
-func (t *Toast) View(width int) string {
-	if len(t.items) == 0 {
+// Render renders the toast as a single styled line for the given terminal width.
+// Returns an empty string when there is no active message.
+func (t *Toast) Render(width int) string {
+	if t.text == "" {
 		return ""
 	}
 
-	var lines []string
-	for _, item := range t.items {
-		color := t.theme.roleColor(item.Role)
-		style := lipgloss.NewStyle().
-			Padding(0, 1).
-			BorderStyle(lipgloss.RoundedBorder()).
-			BorderForeground(color).
-			Foreground(color)
+	fg := t.theme.toastRoleColor(t.role)
+	style := lipgloss.NewStyle().
+		Foreground(fg).
+		Width(width).
+		Padding(0, 1)
 
-		maxW := width / 2
-		if maxW < 20 {
-			maxW = 20
-		}
-		text := item.Text
-		if len(text) > maxW-4 {
-			text = text[:maxW-7] + "..."
-		}
-		rendered := style.MaxWidth(maxW).Render(fmt.Sprintf(" %s ", text))
-		lines = append(lines, rendered)
-	}
-
-	return strings.Join(lines, "\n")
-}
-
-// Len returns the number of active toasts.
-func (t *Toast) Len() int {
-	return len(t.items)
+	return style.Render(t.text)
 }

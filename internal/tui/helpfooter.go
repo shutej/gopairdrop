@@ -1,144 +1,284 @@
 package tui
 
 import (
-	"strings"
-
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
 	"charm.land/lipgloss/v2"
 )
 
-// KeyBinding describes a single keyboard shortcut for the help footer.
-type KeyBinding struct {
-	Key  string
-	Desc string
+// --- Per-state key maps ---
+
+// PeerListKeys defines key bindings for the peer list state.
+type PeerListKeys struct {
+	Navigate, Enter, Text, Pair, Room, Name, Quit key.Binding
 }
 
-// HelpFooter renders context-sensitive keyboard shortcuts.
-// We use a custom implementation rather than bubbles/v2/help because the
-// project doesn't use key.Binding throughout, and the state-based binding
-// dispatch is application-specific logic that would exist regardless.
-type HelpFooter struct {
-	theme Theme
-	width int
+func (k PeerListKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Navigate, k.Enter, k.Text, k.Pair, k.Room, k.Name, k.Quit}
 }
 
-// NewHelpFooter creates a new HelpFooter.
-func NewHelpFooter() *HelpFooter {
-	return &HelpFooter{}
+func (k PeerListKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
 }
 
-// SetTheme updates the theme used for rendering.
-func (h *HelpFooter) SetTheme(theme Theme) {
-	h.theme = theme
+// FilePickerKeys defines key bindings for the file picker state.
+type FilePickerKeys struct {
+	Navigate, Enter, Space, Send, Cancel key.Binding
 }
 
-// SetWidth updates the available width.
-func (h *HelpFooter) SetWidth(w int) {
-	h.width = w
+func (k FilePickerKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Navigate, k.Enter, k.Space, k.Send, k.Cancel}
 }
 
-// View renders the help footer for the given state.
-func (h *HelpFooter) View(state State, popoverVisible bool) string {
-	bindings := h.bindingsForState(state, popoverVisible)
-	if len(bindings) == 0 {
-		return ""
+func (k FilePickerKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// TransferRequestKeys defines key bindings for the transfer request state.
+type TransferRequestKeys struct {
+	Tab, Enter, Esc key.Binding
+}
+
+func (k TransferRequestKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Tab, k.Enter, k.Esc}
+}
+
+func (k TransferRequestKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// TransferProgressKeys defines key bindings for the transfer progress state.
+type TransferProgressKeys struct {
+	Cancel key.Binding
+}
+
+func (k TransferProgressKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Cancel}
+}
+
+func (k TransferProgressKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// TransferCompleteKeys defines key bindings for the transfer complete state.
+type TransferCompleteKeys struct {
+	Tab, Enter, Esc key.Binding
+}
+
+func (k TransferCompleteKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Tab, k.Enter, k.Esc}
+}
+
+func (k TransferCompleteKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// TextSendKeys defines key bindings for the text send state.
+type TextSendKeys struct {
+	Send, Cancel key.Binding
+}
+
+func (k TextSendKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Send, k.Cancel}
+}
+
+func (k TextSendKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// TextReceiveKeys defines key bindings for the text receive state.
+type TextReceiveKeys struct {
+	Copy, Close key.Binding
+}
+
+func (k TextReceiveKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Copy, k.Close}
+}
+
+func (k TextReceiveKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// PairingKeys defines key bindings for the device pairing state.
+type PairingKeys struct {
+	Tab, Enter, Cancel key.Binding
+}
+
+func (k PairingKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Tab, k.Enter, k.Cancel}
+}
+
+func (k PairingKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// PairedDevicesKeys defines key bindings for the paired devices state.
+type PairedDevicesKeys struct {
+	Navigate, AutoAccept, Unpair, Close key.Binding
+}
+
+func (k PairedDevicesKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Navigate, k.AutoAccept, k.Unpair, k.Close}
+}
+
+func (k PairedDevicesKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// PopoverKeys defines key bindings when a popover is visible.
+type PopoverKeys struct {
+	Tab, Enter, Close key.Binding
+}
+
+func (k PopoverKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Tab, k.Enter, k.Close}
+}
+
+func (k PopoverKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// DefaultKeys defines fallback key bindings.
+type DefaultKeys struct {
+	Back, Quit key.Binding
+}
+
+func (k DefaultKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Back, k.Quit}
+}
+
+func (k DefaultKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
+// --- Key map instances ---
+
+var (
+	peerListKeys = PeerListKeys{
+		Navigate: key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "Navigate")),
+		Enter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Send file")),
+		Text:     key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "Text")),
+		Pair:     key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "Pair")),
+		Room:     key.NewBinding(key.WithKeys("j"), key.WithHelp("j", "Room")),
+		Name:     key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "Rename")),
+		Quit:     key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "Quit")),
 	}
 
-	keyStyle := lipgloss.NewStyle().Bold(true).Foreground(h.theme.Text)
-	descStyle := lipgloss.NewStyle().Foreground(h.theme.Dim)
-	sepStyle := lipgloss.NewStyle().Foreground(h.theme.Border)
-
-	var parts []string
-	for _, b := range bindings {
-		parts = append(parts, keyStyle.Render(b.Key)+" "+descStyle.Render(b.Desc))
+	filePickerKeys = FilePickerKeys{
+		Navigate: key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "Navigate")),
+		Enter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Select")),
+		Space:    key.NewBinding(key.WithKeys(" "), key.WithHelp("Space", "Toggle")),
+		Send:     key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "Send")),
+		Cancel:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Cancel")),
 	}
 
-	sep := sepStyle.Render(" │ ")
-	line := strings.Join(parts, sep)
-
-	// Truncate if wider than terminal (use visual width, not byte length).
-	if h.width > 0 && lipgloss.Width(line) > h.width {
-		line = lipgloss.NewStyle().MaxWidth(h.width).Render(line)
+	transferRequestKeys = TransferRequestKeys{
+		Tab:   key.NewBinding(key.WithKeys("tab"), key.WithHelp("Tab", "Switch")),
+		Enter: key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Confirm")),
+		Esc:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Reject")),
 	}
 
-	return line
-}
+	transferProgressKeys = TransferProgressKeys{
+		Cancel: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Cancel")),
+	}
 
-func (h *HelpFooter) bindingsForState(state State, popoverVisible bool) []KeyBinding {
+	transferCompleteKeys = TransferCompleteKeys{
+		Tab:   key.NewBinding(key.WithKeys("tab"), key.WithHelp("Tab", "Switch")),
+		Enter: key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Confirm")),
+		Esc:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Close")),
+	}
+
+	textSendKeys = TextSendKeys{
+		Send:   key.NewBinding(key.WithKeys("ctrl+enter"), key.WithHelp("Ctrl+Enter", "Send")),
+		Cancel: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Cancel")),
+	}
+
+	textReceiveKeys = TextReceiveKeys{
+		Copy:  key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "Copy")),
+		Close: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Close")),
+	}
+
+	pairingKeys = PairingKeys{
+		Tab:    key.NewBinding(key.WithKeys("tab"), key.WithHelp("Tab", "Switch")),
+		Enter:  key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Confirm")),
+		Cancel: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Cancel")),
+	}
+
+	pairedDevicesKeys = PairedDevicesKeys{
+		Navigate:   key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "Navigate")),
+		AutoAccept: key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "Auto-accept")),
+		Unpair:     key.NewBinding(key.WithKeys("d"), key.WithHelp("d", "Unpair")),
+		Close:      key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Close")),
+	}
+
+	popoverKeys = PopoverKeys{
+		Tab:   key.NewBinding(key.WithKeys("tab"), key.WithHelp("Tab", "Switch")),
+		Enter: key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Confirm")),
+		Close: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Close")),
+	}
+
+	defaultKeys = DefaultKeys{
+		Back: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Back")),
+		Quit: key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "Quit")),
+	}
+)
+
+// keyMapForState returns the help.KeyMap for the given state and popover visibility.
+func keyMapForState(state State, popoverVisible bool) help.KeyMap {
 	if popoverVisible {
-		return []KeyBinding{
-			{Key: "Tab", Desc: "Switch"},
-			{Key: "Enter", Desc: "Confirm"},
-			{Key: "Esc", Desc: "Close"},
-		}
+		return popoverKeys
 	}
 
 	switch state {
 	case StatePeerList:
-		return []KeyBinding{
-			{Key: "↑↓", Desc: "Navigate"},
-			{Key: "Enter", Desc: "Send file"},
-			{Key: "t", Desc: "Text"},
-			{Key: "p", Desc: "Pair"},
-			{Key: "j", Desc: "Room"},
-			{Key: "q", Desc: "Quit"},
-		}
+		return peerListKeys
 	case StateFilePicker:
-		return []KeyBinding{
-			{Key: "↑↓", Desc: "Navigate"},
-			{Key: "Enter", Desc: "Select"},
-			{Key: "Space", Desc: "Toggle"},
-			{Key: "s", Desc: "Send"},
-			{Key: "Esc", Desc: "Cancel"},
-		}
+		return filePickerKeys
 	case StateTransferRequest:
-		return []KeyBinding{
-			{Key: "Tab", Desc: "Switch"},
-			{Key: "Enter", Desc: "Confirm"},
-			{Key: "Esc", Desc: "Reject"},
-		}
+		return transferRequestKeys
 	case StateTransferProgress:
-		return []KeyBinding{
-			{Key: "Esc", Desc: "Cancel"},
-		}
+		return transferProgressKeys
 	case StateTransferComplete:
-		return []KeyBinding{
-			{Key: "Tab", Desc: "Switch"},
-			{Key: "Enter", Desc: "Confirm"},
-			{Key: "Esc", Desc: "Close"},
-		}
+		return transferCompleteKeys
 	case StateTextSend:
-		return []KeyBinding{
-			{Key: "Ctrl+Enter", Desc: "Send"},
-			{Key: "Esc", Desc: "Cancel"},
-		}
+		return textSendKeys
 	case StateTextReceive:
-		return []KeyBinding{
-			{Key: "c", Desc: "Copy"},
-			{Key: "Esc", Desc: "Close"},
-		}
+		return textReceiveKeys
 	case StatePairing:
-		return []KeyBinding{
-			{Key: "Tab", Desc: "Switch"},
-			{Key: "Enter", Desc: "Confirm"},
-			{Key: "Esc", Desc: "Cancel"},
-		}
+		return pairingKeys
 	case StatePairedDevices:
-		return []KeyBinding{
-			{Key: "↑↓", Desc: "Navigate"},
-			{Key: "a", Desc: "Auto-accept"},
-			{Key: "d", Desc: "Unpair"},
-			{Key: "Esc", Desc: "Close"},
-		}
-	case StatePublicRoom:
-		return []KeyBinding{
-			{Key: "Tab", Desc: "Switch"},
-			{Key: "Enter", Desc: "Confirm"},
-			{Key: "Esc", Desc: "Cancel"},
-		}
+		return pairedDevicesKeys
 	default:
-		return []KeyBinding{
-			{Key: "Esc", Desc: "Back"},
-			{Key: "q", Desc: "Quit"},
-		}
+		return defaultKeys
 	}
+}
+
+// HelpFooter wraps help.Model to render context-sensitive keyboard shortcuts.
+type HelpFooter struct {
+	help help.Model
+}
+
+// NewHelpFooter creates a new HelpFooter.
+func NewHelpFooter() *HelpFooter {
+	h := help.New()
+	h.ShortSeparator = " │ "
+	return &HelpFooter{help: h}
+}
+
+// SetTheme updates the styles to match the given theme.
+func (h *HelpFooter) SetTheme(theme Theme) {
+	h.help.Styles.ShortKey = lipgloss.NewStyle().Bold(true).Foreground(theme.Text)
+	h.help.Styles.ShortDesc = lipgloss.NewStyle().Foreground(theme.Dim)
+	h.help.Styles.ShortSeparator = lipgloss.NewStyle().Foreground(theme.Border)
+}
+
+// SetWidth updates the available width.
+func (h *HelpFooter) SetWidth(w int) {
+	h.help.SetWidth(w)
+}
+
+// View renders the help footer for the given state.
+func (h *HelpFooter) View(state State, popoverVisible bool) string {
+	km := keyMapForState(state, popoverVisible)
+	return h.help.View(km)
 }

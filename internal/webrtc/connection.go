@@ -38,7 +38,7 @@ type Connection struct {
 	dc           *webrtc.DataChannel
 	handler      DataChannelHandler
 	closeHandler DataChannelCloseHandler
-	iceHandler    ICECandidateHandler
+	iceHandler   ICECandidateHandler
 	mu           sync.Mutex
 	logger       *slog.Logger
 	ctx          context.Context
@@ -68,10 +68,10 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 	}
 
 	c := &Connection{
-		pc:       pc,
-		logger:   logger,
-		ctx:      ctx,
-		cancel:   cancel,
+		pc:     pc,
+		logger: logger,
+		ctx:    ctx,
+		cancel: cancel,
 	}
 
 	c.pc.OnICECandidate(func(candidate *webrtc.ICECandidate) {

@@ -7,62 +7,62 @@ import "encoding/json"
 type MessageType string
 
 const (
-	MessageWSConfig             MessageType = "ws-config"
-	MessageDisplayName          MessageType = "display-name"
-	MessagePing                 MessageType = "ping"
-	MessagePong                 MessageType = "pong"
-	MessageDisconnect           MessageType = "disconnect"
-	MessageJoinIPRoom           MessageType = "join-ip-room"
-	MessagePeerJoined           MessageType = "peer-joined"
-	MessagePeers                MessageType = "peers"
-	MessagePeerLeft             MessageType = "peer-left"
-	MessageRoomSecrets          MessageType = "room-secrets"
-	MessageRoomSecretsDeleted   MessageType = "room-secrets-deleted"
-	MessageSecretRoomDeleted    MessageType = "secret-room-deleted"
-	MessageRegenerateRoomSecret MessageType = "regenerate-room-secret"
-	MessageRoomSecretRegenerated MessageType = "room-secret-regenerated"
-	MessagePairDeviceInitiate   MessageType = "pair-device-initiate"
-	MessagePairDeviceInitiated  MessageType = "pair-device-initiated"
-	MessagePairDeviceJoin       MessageType = "pair-device-join"
-	MessagePairDeviceJoined     MessageType = "pair-device-joined"
+	MessageWSConfig                 MessageType = "ws-config"
+	MessageDisplayName              MessageType = "display-name"
+	MessagePing                     MessageType = "ping"
+	MessagePong                     MessageType = "pong"
+	MessageDisconnect               MessageType = "disconnect"
+	MessageJoinIPRoom               MessageType = "join-ip-room"
+	MessagePeerJoined               MessageType = "peer-joined"
+	MessagePeers                    MessageType = "peers"
+	MessagePeerLeft                 MessageType = "peer-left"
+	MessageRoomSecrets              MessageType = "room-secrets"
+	MessageRoomSecretsDeleted       MessageType = "room-secrets-deleted"
+	MessageSecretRoomDeleted        MessageType = "secret-room-deleted"
+	MessageRegenerateRoomSecret     MessageType = "regenerate-room-secret"
+	MessageRoomSecretRegenerated    MessageType = "room-secret-regenerated"
+	MessagePairDeviceInitiate       MessageType = "pair-device-initiate"
+	MessagePairDeviceInitiated      MessageType = "pair-device-initiated"
+	MessagePairDeviceJoin           MessageType = "pair-device-join"
+	MessagePairDeviceJoined         MessageType = "pair-device-joined"
 	MessagePairDeviceJoinKeyInvalid MessageType = "pair-device-join-key-invalid"
-	MessagePairDeviceCancel     MessageType = "pair-device-cancel"
-	MessagePairDeviceCanceled   MessageType = "pair-device-canceled"
-	MessageJoinKeyRateLimit     MessageType = "join-key-rate-limit"
-	MessageCreatePublicRoom     MessageType = "create-public-room"
-	MessagePublicRoomCreated    MessageType = "public-room-created"
-	MessageJoinPublicRoom       MessageType = "join-public-room"
-	MessagePublicRoomIDInvalid  MessageType = "public-room-id-invalid"
-	MessageLeavePublicRoom      MessageType = "leave-public-room"
-	MessagePublicRoomLeft       MessageType = "public-room-left"
-	MessageSignal               MessageType = "signal"
-	MessageWSChunk              MessageType = "ws-chunk"
-	MessageRequest              MessageType = "request"
-	MessageFilesTransferResponse MessageType = "files-transfer-response"
-	MessageHeader               MessageType = "header"
-	MessagePartition            MessageType = "partition"
-	MessagePartitionReceived    MessageType = "partition-received"
-	MessageProgress             MessageType = "progress"
-	MessageFileTransferComplete MessageType = "file-transfer-complete"
-	MessageMessageTransferComplete MessageType = "message-transfer-complete"
-	MessageText                 MessageType = "text"
-	MessageDisplayNameChanged   MessageType = "display-name-changed"
+	MessagePairDeviceCancel         MessageType = "pair-device-cancel"
+	MessagePairDeviceCanceled       MessageType = "pair-device-canceled"
+	MessageJoinKeyRateLimit         MessageType = "join-key-rate-limit"
+	MessageCreatePublicRoom         MessageType = "create-public-room"
+	MessagePublicRoomCreated        MessageType = "public-room-created"
+	MessageJoinPublicRoom           MessageType = "join-public-room"
+	MessagePublicRoomIDInvalid      MessageType = "public-room-id-invalid"
+	MessageLeavePublicRoom          MessageType = "leave-public-room"
+	MessagePublicRoomLeft           MessageType = "public-room-left"
+	MessageSignal                   MessageType = "signal"
+	MessageWSChunk                  MessageType = "ws-chunk"
+	MessageRequest                  MessageType = "request"
+	MessageFilesTransferResponse    MessageType = "files-transfer-response"
+	MessageHeader                   MessageType = "header"
+	MessagePartition                MessageType = "partition"
+	MessagePartitionReceived        MessageType = "partition-received"
+	MessageProgress                 MessageType = "progress"
+	MessageFileTransferComplete     MessageType = "file-transfer-complete"
+	MessageMessageTransferComplete  MessageType = "message-transfer-complete"
+	MessageText                     MessageType = "text"
+	MessageDisplayNameChanged       MessageType = "display-name-changed"
 )
 
 // WSConfig is sent by the server after connection.
 type WSConfig struct {
-	Type      MessageType     `json:"type"`
-	WSConfig  WSConfigDetails `json:"wsConfig"`
+	Type     MessageType     `json:"type"`
+	WSConfig WSConfigDetails `json:"wsConfig"`
 }
 
 type WSConfigDetails struct {
-	RTCConfig   RTCConfig `json:"rtcConfig"`
-	WSFallback  bool      `json:"wsFallback"`
+	RTCConfig  RTCConfig `json:"rtcConfig"`
+	WSFallback bool      `json:"wsFallback"`
 }
 
 type RTCConfig struct {
-	SDPSemantics string        `json:"sdpSemantics"`
-	ICEServers   []ICEServer   `json:"iceServers"`
+	SDPSemantics string      `json:"sdpSemantics"`
+	ICEServers   []ICEServer `json:"iceServers"`
 }
 
 type ICEServer struct {
@@ -88,34 +88,34 @@ type PeerName struct {
 
 // PeerInfo represents a discovered peer.
 type PeerInfo struct {
-	ID          string    `json:"id"`
-	Name        PeerName  `json:"name"`
-	RTCSupported bool    `json:"rtcSupported"`
+	ID           string   `json:"id"`
+	Name         PeerName `json:"name"`
+	RTCSupported bool     `json:"rtcSupported"`
 }
 
 // PeerJoined is broadcast when a new peer joins a room.
 type PeerJoined struct {
-	Type      MessageType `json:"type"`
-	Peer      PeerInfo    `json:"peer"`
-	RoomType  string      `json:"roomType"`
-	RoomID    string      `json:"roomId"`
+	Type     MessageType `json:"type"`
+	Peer     PeerInfo    `json:"peer"`
+	RoomType string      `json:"roomType"`
+	RoomID   string      `json:"roomId"`
 }
 
 // Peers lists all existing peers in a room.
 type Peers struct {
-	Type      MessageType  `json:"type"`
-	Peers     []PeerInfo   `json:"peers"`
-	RoomType  string       `json:"roomType"`
-	RoomID    string       `json:"roomId"`
+	Type     MessageType `json:"type"`
+	Peers    []PeerInfo  `json:"peers"`
+	RoomType string      `json:"roomType"`
+	RoomID   string      `json:"roomId"`
 }
 
 // PeerLeft notifies that a peer has left a room.
 type PeerLeft struct {
-	Type      MessageType `json:"type"`
-	PeerID    string      `json:"peerId"`
-	RoomType  string      `json:"roomType"`
-	RoomID    string      `json:"roomId"`
-	Disconnect bool     `json:"disconnect"`
+	Type       MessageType `json:"type"`
+	PeerID     string      `json:"peerId"`
+	RoomType   string      `json:"roomType"`
+	RoomID     string      `json:"roomId"`
+	Disconnect bool        `json:"disconnect"`
 }
 
 // RoomSecrets sends stored room secrets to the server.
@@ -132,14 +132,14 @@ type RoomSecretsDeleted struct {
 
 // SecretRoomDeleted notifies a room was deleted.
 type SecretRoomDeleted struct {
-	Type        MessageType `json:"type"`
-	RoomSecret  string      `json:"roomSecret"`
+	Type       MessageType `json:"type"`
+	RoomSecret string      `json:"roomSecret"`
 }
 
 // RegenerateRoomSecret requests a secret upgrade.
 type RegenerateRoomSecret struct {
-	Type        MessageType `json:"type"`
-	RoomSecret  string      `json:"roomSecret"`
+	Type       MessageType `json:"type"`
+	RoomSecret string      `json:"roomSecret"`
 }
 
 // RoomSecretRegenerated notifies a secret was upgraded.
@@ -204,15 +204,15 @@ type CreatePublicRoom struct {
 
 // PublicRoomCreated returns the room ID.
 type PublicRoomCreated struct {
-	Type    MessageType `json:"type"`
-	RoomID  string      `json:"roomId"`
+	Type   MessageType `json:"type"`
+	RoomID string      `json:"roomId"`
 }
 
 // JoinPublicRoom joins an existing public room.
 type JoinPublicRoom struct {
-	Type           MessageType `json:"type"`
-	PublicRoomID   string      `json:"publicRoomId"`
-	CreateIfInvalid bool       `json:"createIfInvalid,omitempty"`
+	Type            MessageType `json:"type"`
+	PublicRoomID    string      `json:"publicRoomId"`
+	CreateIfInvalid bool        `json:"createIfInvalid,omitempty"`
 }
 
 // PublicRoomIDInvalid is sent when the room code doesn't exist.
@@ -233,13 +233,13 @@ type PublicRoomLeft struct {
 
 // Signal carries WebRTC signaling (SDP or ICE) through the WebSocket.
 type Signal struct {
-	Type     MessageType   `json:"type"`
-	To       string        `json:"to,omitempty"`
-	Sender   *PeerInfo     `json:"sender,omitempty"`
-	RoomType string        `json:"roomType,omitempty"`
-	RoomID   string        `json:"roomId,omitempty"`
+	Type     MessageType         `json:"type"`
+	To       string              `json:"to,omitempty"`
+	Sender   *PeerInfo           `json:"sender,omitempty"`
+	RoomType string              `json:"roomType,omitempty"`
+	RoomID   string              `json:"roomId,omitempty"`
 	SDP      *SessionDescription `json:"sdp,omitempty"`
-	ICE      *ICECandidate         `json:"ice,omitempty"`
+	ICE      *ICECandidate       `json:"ice,omitempty"`
 }
 
 type SessionDescription struct {
@@ -255,11 +255,11 @@ type ICECandidate struct {
 
 // WSChunk is a base64-encoded binary chunk used when WebRTC is unavailable.
 type WSChunk struct {
-	Type   MessageType `json:"type"`
-	To     string      `json:"to"`
-	RoomType string    `json:"roomType"`
-	RoomID   string    `json:"roomId"`
-	Chunk  string      `json:"chunk"`
+	Type     MessageType `json:"type"`
+	To       string      `json:"to"`
+	RoomType string      `json:"roomType"`
+	RoomID   string      `json:"roomId"`
+	Chunk    string      `json:"chunk"`
 }
 
 // FileHeaderItem describes a single file in a transfer request.
@@ -271,10 +271,10 @@ type FileHeaderItem struct {
 
 // Request initiates a file transfer.
 type Request struct {
-	Type            MessageType       `json:"type"`
-	Header          []FileHeaderItem  `json:"header"`
-	TotalSize       int64             `json:"totalSize"`
-	ImagesOnly      bool              `json:"imagesOnly,omitempty"`
+	Type             MessageType      `json:"type"`
+	Header           []FileHeaderItem `json:"header"`
+	TotalSize        int64            `json:"totalSize"`
+	ImagesOnly       bool             `json:"imagesOnly,omitempty"`
 	ThumbnailDataURL string           `json:"thumbnailDataUrl,omitempty"`
 }
 

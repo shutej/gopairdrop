@@ -2,141 +2,177 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"charm.land/bubbles/v2/filepicker"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
 
-// FilePicker is a TUI file browser for selecting files to send.
-// We use a custom implementation rather than bubbles/v2/filepicker because
-// bubbles' filepicker is single-select only and we need multi-file selection
-// (toggle with space, send batch with 's').
+// FilePickerDialogID is the unique identifier for FilePicker dialogs.
+const FilePickerDialogID = "file-picker"
+
+// FilePicker wraps bubbles/v2/filepicker with multi-file selection.
+// The underlying filepicker handles directory traversal and navigation.
+// This wrapper adds: space to toggle files into a selection set, 's' to confirm.
 type FilePicker struct {
 	theme    Theme
 	peerName string
 	peerID   string
 
-	currentDir string
-	entries    []os.DirEntry
-	cursor     int
-	selected   map[string]bool // full paths of selected files
-	errMsg     string
+	picker   filepicker.Model
+	selected map[string]bool // full paths of selected files
+	errMsg   string
 
 	width  int
 	height int
-
-	OnSelect func(paths []string)
-	OnCancel func()
 }
 
 // NewFilePicker creates a new FilePicker starting from the home directory.
 func NewFilePicker(theme Theme, peerID, peerName string) *FilePicker {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		home = "."
-	}
-	fp := &FilePicker{
+	fp := filepicker.New()
+	fp.ShowHidden = false
+	fp.ShowPermissions = false
+	fp.ShowSize = true
+	fp.FileAllowed = true
+	fp.DirAllowed = false
+	fp.AutoHeight = false
+	fp.Styles.Directory = lipgloss.NewStyle().Foreground(theme.Dir)
+	fp.Styles.Selected = lipgloss.NewStyle().Foreground(theme.Success)
+	fp.Styles.Cursor = lipgloss.NewStyle().Foreground(theme.Primary)
+
+	return &FilePicker{
 		theme:    theme,
 		peerName: peerName,
 		peerID:   peerID,
+		picker:   fp,
 		selected: make(map[string]bool),
 	}
-	fp.navigate(home)
-	return fp
 }
 
-// navigate loads the entries in the given directory.
-func (fp *FilePicker) navigate(dir string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		fp.errMsg = err.Error()
-		return
+// Init returns the initial command for the underlying filepicker.
+func (fp *FilePicker) Init() tea.Cmd {
+	return fp.picker.Init()
+}
+
+// SelectedPaths returns the currently selected file paths in sorted order.
+func (fp *FilePicker) SelectedPaths() []string {
+	paths := make([]string, 0, len(fp.selected))
+	for p := range fp.selected {
+		paths = append(paths, p)
 	}
-	fp.currentDir = dir
-	fp.entries = entries
-	fp.cursor = 0
-	fp.errMsg = ""
+	sort.Strings(paths)
+	return paths
 }
 
-// Update handles messages for the FilePicker.
+// ID implements Dialog.
+func (fp *FilePicker) ID() string {
+	return FilePickerDialogID
+}
+
+// HandleMsg processes a tea.Msg and returns an Action (or nil).
+func (fp *FilePicker) HandleMsg(msg tea.Msg) Action {
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		return fp.handleKey(msg)
+	}
+	return nil
+}
+
+// Update handles non-key messages for the FilePicker (window size, readDirMsg).
 func (fp *FilePicker) Update(msg tea.Msg) (*FilePicker, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		fp.width = msg.Width
 		fp.height = msg.Height
+		fp.picker.SetHeight(fp.pickerHeight())
 		return fp, nil
-	case tea.KeyPressMsg:
-		return fp.handleKey(msg)
 	}
-	return fp, nil
+
+	// Forward all other messages (including readDirMsg) to the inner picker.
+	var cmd tea.Cmd
+	fp.picker, cmd = fp.picker.Update(msg)
+	return fp, cmd
 }
 
-func (fp *FilePicker) handleKey(msg tea.KeyPressMsg) (*FilePicker, tea.Cmd) {
+// pickerHeight calculates visible lines for the inner filepicker.
+func (fp *FilePicker) pickerHeight() int {
+	// Reserve space for: box borders (2) + header (title + selected + dir + blank = 4) + padding.
+	reserved := 10
+	if len(fp.selected) > 0 {
+		reserved++ // selected count line
+	}
+	h := fp.height - reserved
+	if h < 5 {
+		h = 5
+	}
+	return h
+}
+
+func (fp *FilePicker) handleKey(msg tea.KeyPressMsg) Action {
 	switch msg.String() {
-	case "up", "k":
-		if fp.cursor > 0 {
-			fp.cursor--
-		}
-	case "down", "j":
-		if fp.cursor < len(fp.entries)-1 {
-			fp.cursor++
-		}
-	case "enter":
-		if fp.cursor < len(fp.entries) {
-			entry := fp.entries[fp.cursor]
-			fullPath := filepath.Join(fp.currentDir, entry.Name())
-			if entry.IsDir() {
-				fp.navigate(fullPath)
+	case " ", "space":
+		// Toggle selection of the highlighted file.
+		path := fp.picker.HighlightedPath()
+		if path != "" {
+			if fp.selected[path] {
+				delete(fp.selected, path)
 			} else {
-				// Toggle selection.
-				if fp.selected[fullPath] {
-					delete(fp.selected, fullPath)
-				} else {
-					fp.selected[fullPath] = true
-				}
+				fp.selected[path] = true
 			}
 		}
-	case "backspace":
-		parent := filepath.Dir(fp.currentDir)
-		if parent != fp.currentDir {
-			fp.navigate(parent)
-		}
-	case " ":
-		if fp.cursor < len(fp.entries) {
-			entry := fp.entries[fp.cursor]
-			if !entry.IsDir() {
-				fullPath := filepath.Join(fp.currentDir, entry.Name())
-				if fp.selected[fullPath] {
-					delete(fp.selected, fullPath)
-				} else {
-					fp.selected[fullPath] = true
-				}
-			}
-		}
+		return nil
+
 	case "s":
-		if len(fp.selected) > 0 && fp.OnSelect != nil {
-			paths := make([]string, 0, len(fp.selected))
-			for p := range fp.selected {
-				paths = append(paths, p)
-			}
-			fp.OnSelect(paths)
+		if len(fp.selected) > 0 {
+			return ActionFileSelected{Paths: fp.SelectedPaths()}
 		}
+		return nil
+
 	case "esc":
-		if fp.OnCancel != nil {
-			fp.OnCancel()
-		}
+		return ActionClose{}
 	}
-	return fp, nil
+
+	// Delegate navigation keys to the inner picker.
+	fp.picker, _ = fp.picker.Update(msg)
+
+	// Check if the inner picker selected a file (Enter on a file).
+	// We treat this as a toggle rather than final selection.
+	if fp.picker.Path != "" {
+		path := fp.picker.Path
+		if fp.selected[path] {
+			delete(fp.selected, path)
+		} else {
+			fp.selected[path] = true
+		}
+		fp.picker.Path = "" // Reset so it doesn't re-trigger.
+	}
+
+	return nil
 }
 
-// View renders the FilePicker.
-func (fp *FilePicker) View() string {
+// HandleMouseClick handles a mouse click at component-relative coordinates.
+// Returns an Action if the click was consumed, nil otherwise.
+func (fp *FilePicker) HandleMouseClick(_, _ int) Action {
+	// Mouse support is limited since the inner filepicker doesn't expose
+	// click handling.
+	return nil
+}
+
+// Render implements Dialog.
+func (fp *FilePicker) Render(width, height int) string {
+	fp.width = width
+	fp.height = height
+	fp.picker.SetHeight(fp.pickerHeight())
+	return fp.view()
+}
+
+// view renders the FilePicker content.
+func (fp *FilePicker) view() string {
 	const contentWidth = 54
 
-	dirStyle := lipgloss.NewStyle().Foreground(fp.theme.Dir)
 	selectedStyle := lipgloss.NewStyle().Foreground(fp.theme.Success)
 
 	var sb strings.Builder
@@ -144,61 +180,32 @@ func (fp *FilePicker) View() string {
 	title := fmt.Sprintf("Send files to %s", truncate(fp.peerName, 30))
 	sb.WriteString(lipgloss.NewStyle().Bold(true).Render(title) + "\n")
 
-	// Selected files count
+	// Selected files count.
 	if len(fp.selected) > 0 {
 		selLine := fmt.Sprintf("Selected: %d file", len(fp.selected))
 		if len(fp.selected) != 1 {
 			selLine += "s"
 		}
+		// List selected file basenames.
+		paths := fp.SelectedPaths()
+		names := make([]string, len(paths))
+		for i, p := range paths {
+			names[i] = filepath.Base(p)
+		}
+		selLine += " (" + truncate(strings.Join(names, ", "), contentWidth-len(selLine)-5) + ")"
 		sb.WriteString(selectedStyle.Render(selLine) + "\n")
 	}
 
-	// Current directory
-	sb.WriteString(truncate(fp.currentDir, contentWidth-2) + "\n\n")
+	// Current directory.
+	sb.WriteString(truncate(fp.picker.CurrentDirectory, contentWidth-2) + "\n\n")
 
 	if fp.errMsg != "" {
 		sb.WriteString(fp.theme.ErrorStyle.Render("Error: "+fp.errMsg) + "\n")
 	}
 
-	// Parent directory entry
-	sb.WriteString("  📁 ..\n")
-
-	// File listing
-	visibleLines := 12
-	if fp.height > 10 {
-		visibleLines = fp.height - 12
-	}
-	start := 0
-	if fp.cursor >= visibleLines {
-		start = fp.cursor - visibleLines + 1
-	}
-
-	for i := start; i < len(fp.entries) && i < start+visibleLines; i++ {
-		entry := fp.entries[i]
-		prefix := "  "
-		if i == fp.cursor {
-			prefix = "▸ "
-		}
-
-		fullPath := filepath.Join(fp.currentDir, entry.Name())
-		name := entry.Name()
-
-		var icon string
-		if entry.IsDir() {
-			icon = "📁"
-			name = dirStyle.Render(name)
-		} else {
-			icon = "  "
-			if fp.selected[fullPath] {
-				icon = "✓ "
-				name = selectedStyle.Render(name)
-			}
-		}
-
-		line := fmt.Sprintf("%s%s %s", prefix, icon, truncate(entry.Name(), contentWidth-10))
-		_ = name // styled name for future lipgloss width calculation
-		sb.WriteString(line + "\n")
-	}
+	// Render the inner filepicker.
+	fp.picker.SetHeight(fp.pickerHeight())
+	sb.WriteString(fp.picker.View())
 
 	return fp.theme.boxStyle(contentWidth).Render(sb.String())
 }

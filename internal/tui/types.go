@@ -1,7 +1,9 @@
 // Package tui implements the PairDrop terminal UI using Bubbletea V2.
 package tui
 
-import "time"
+import (
+	"github.com/gopairdrop/gopairdrop/internal/pairdrop"
+)
 
 // State represents the current UI state.
 type State int
@@ -9,10 +11,7 @@ type State int
 const (
 	StatePeerList State = iota
 	StatePairing
-	StatePublicRoom
-	StateSendFile
 	StateTransferProgress
-	StateTextTransfer
 	StateFilePicker
 	StateTransferRequest
 	StateTransferComplete
@@ -35,21 +34,6 @@ type FileInfo struct {
 	Name string
 	MIME string
 	Size int64
-}
-
-// TransferState tracks an active file transfer.
-type TransferState struct {
-	PeerID    string
-	PeerName  string
-	FileName  string
-	TotalSize int64
-	BytesSent int64
-	BytesRecv int64
-	Direction TransferDirection
-	Status    TransferStatus
-	Files     []FileInfo
-	FileIndex int
-	StartTime time.Time
 }
 
 // TransferDirection indicates send or receive.
@@ -78,19 +62,8 @@ const (
 	ModeJoin
 )
 
-// PairingState tracks the current pairing flow.
-type PairingState struct {
-	PairKey    string
-	RoomSecret string
-}
-
-// PairedDevice describes a permanently paired device.
-type PairedDevice struct {
-	DisplayName string `json:"displayName"`
-	DeviceName  string `json:"deviceName"`
-	RoomSecret  string `json:"roomSecret"`
-	AutoAccept  bool   `json:"autoAccept"`
-}
+// PairedDevice is an alias for the library-level paired device type.
+type PairedDevice = pairdrop.PairedDevice
 
 // Message represents a chat-like message in the log.
 type Message struct {
@@ -129,16 +102,6 @@ const (
 	DiscoveryIP
 	DiscoveryPublicRoom
 )
-
-// StatusLineState holds all data for rendering the status line.
-type StatusLineState struct {
-	DisplayName    string
-	DeviceName     string
-	Connection     ConnectionStatus
-	Discovery      DiscoveryState
-	PublicRoomCode string
-	EditMode       bool
-}
 
 // --- Bubbletea messages ---
 
@@ -273,16 +236,42 @@ type PairingCanceledMsg struct{}
 // PairingRateLimitMsg is received when pairing is rate-limited.
 type PairingRateLimitMsg struct{}
 
-// --- Toast messages ---
+// --- Paired device persistence messages ---
 
-// ToastMsg adds a toast notification to the UI.
-type ToastMsg struct {
-	Text     string
-	Duration time.Duration
-	Role     MessageRole
+// SecretRoomDeletedMsg is received when the server deletes a secret room.
+type SecretRoomDeletedMsg struct {
+	RoomSecret string
 }
 
-// ToastExpiredMsg fires when a toast should be dismissed.
+// RoomSecretRegeneratedMsg is received when the server regenerates a room secret.
+type RoomSecretRegeneratedMsg struct {
+	OldRoomSecret string
+	NewRoomSecret string
+}
+
+// --- Toast types ---
+
+// ToastRole determines the visual style of a toast notification.
+type ToastRole int
+
+const (
+	ToastInfo    ToastRole = iota // Informational (default text color)
+	ToastSuccess                  // Success (green)
+	ToastWarning                  // Warning (yellow)
+	ToastError                    // Error (red)
+)
+
+// --- Toast messages ---
+
+// ToastExpiredMsg fires when the current toast should be cleared.
 type ToastExpiredMsg struct {
-	ID int
+	Seq int // Sequence number to avoid clearing newer messages.
+}
+
+// addMessageMsg is sent through msgCh to append a message to the log
+// from outside the Bubbletea main loop (e.g. bridge goroutines).
+type addMessageMsg struct {
+	Role   MessageRole
+	Format string
+	Args   []any
 }

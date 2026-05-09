@@ -2,102 +2,96 @@ package tui
 
 import (
 	"bytes"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 )
 
 func TestApp_HandleKey_UpInPeerList(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}}
-	a.selectedPeer = 1
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}})
+	a.peerList.SelectNext() // select index 1
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 
-	if a.selectedPeer != 0 {
-		t.Errorf("expected selectedPeer 0, got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0, got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_DownInPeerList(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer1"}, {ID: "p2", DisplayName: "Peer2"}})
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 
-	if a.selectedPeer != 1 {
-		t.Errorf("expected selectedPeer 1, got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 1 {
+		t.Errorf("expected selectedPeer 1, got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_Up_WrapAround(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 
-	if a.selectedPeer != 2 {
-		t.Errorf("expected selectedPeer 2 (wrap around), got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 2 {
+		t.Errorf("expected selectedPeer 2 (wrap around), got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_Down_WrapAround(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}}
-	a.selectedPeer = 2
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
+	a.peerList.SelectIndex(2) // start at last
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 
-	if a.selectedPeer != 0 {
-		t.Errorf("expected selectedPeer 0 (wrap around), got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0 (wrap around), got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_Up_NoPeers(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{}
-	a.selectedPeer = 0
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 
-	if a.selectedPeer != 0 {
-		t.Errorf("expected selectedPeer 0 (no peers), got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0 (no peers), got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_Down_NoPeers(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{}
-	a.selectedPeer = 0
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
 
-	if a.selectedPeer != 0 {
-		t.Errorf("expected selectedPeer 0 (no peers), got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0 (no peers), got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_Up_NotInPeerList(t *testing.T) {
 	a := NewApp()
 	a.state = StatePairing
-	a.peers = []Peer{{ID: "p1"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1"}})
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
 
-	if a.selectedPeer != 0 {
-		t.Errorf("expected selectedPeer 0 (not in peer list state), got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0 (not in peer list state), got %d", a.peerList.SelectedIndex())
 	}
 }
 
 func TestApp_HandleKey_Enter_PeerList(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1", DisplayName: "TestPeer", DeviceName: "TestDevice"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "TestPeer", DeviceName: "TestDevice"}})
 
 	a, _ = a.handleEnter()
 
@@ -111,8 +105,6 @@ func TestApp_HandleKey_Enter_PeerList(t *testing.T) {
 
 func TestApp_HandleKey_Enter_EmptyPeerList(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{}
-	a.selectedPeer = 0
 
 	a, _ = a.handleEnter()
 
@@ -138,7 +130,7 @@ func TestApp_HandleKey_Esc_FromInput(t *testing.T) {
 
 func TestApp_HandleKey_Esc_FromPeerList(t *testing.T) {
 	a := NewApp()
-	a.state = StatePublicRoom
+	a.state = StatePairing
 
 	a, _ = a.handleEsc()
 
@@ -177,38 +169,38 @@ func TestApp_AddPeer(t *testing.T) {
 	a := NewApp()
 	a.AddPeer(Peer{ID: "p1", DisplayName: "Alice", DeviceName: "Mac"})
 
-	if len(a.peers) != 1 {
-		t.Fatalf("expected 1 peer, got %d", len(a.peers))
+	if a.peerList.Len() != 1 {
+		t.Fatalf("expected 1 peer, got %d", a.peerList.Len())
 	}
-	if a.peers[0].DisplayName != "Alice" {
-		t.Errorf("expected Alice, got %s", a.peers[0].DisplayName)
+	if a.peerList.Peers()[0].DisplayName != "Alice" {
+		t.Errorf("expected Alice, got %s", a.peerList.Peers()[0].DisplayName)
 	}
 }
 
 func TestApp_RemovePeer(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1", DisplayName: "Alice"}, {ID: "p2", DisplayName: "Bob"}}
-	a.selectedPeer = 1
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Alice"}, {ID: "p2", DisplayName: "Bob"}})
+	a.peerList.SelectNext() // select Bob
 
 	a.RemovePeer("p1")
 
-	if len(a.peers) != 1 {
-		t.Fatalf("expected 1 peer, got %d", len(a.peers))
+	if a.peerList.Len() != 1 {
+		t.Fatalf("expected 1 peer, got %d", a.peerList.Len())
 	}
-	if a.peers[0].ID != "p2" {
-		t.Errorf("expected peer p2, got %s", a.peers[0].ID)
+	if a.peerList.Peers()[0].ID != "p2" {
+		t.Errorf("expected peer p2, got %s", a.peerList.Peers()[0].ID)
 	}
 }
 
 func TestApp_RemovePeer_SelectedAtEnd(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1"}, {ID: "p2"}}
-	a.selectedPeer = 1
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SelectNext() // select index 1
 
 	a.RemovePeer("p2")
 
-	if a.selectedPeer != 0 {
-		t.Errorf("expected selectedPeer 0 after removing last peer, got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0 after removing last peer, got %d", a.peerList.SelectedIndex())
 	}
 }
 
@@ -224,38 +216,11 @@ func TestApp_SetConnectionStatus(t *testing.T) {
 	}
 }
 
-func TestApp_SetTransfer(t *testing.T) {
-	a := NewApp()
-	a.SetTransfer(&TransferState{
-		PeerName:  "Alice",
-		FileName:  "test.pdf",
-		TotalSize: 1024,
-		Direction: DirSend,
-	})
-	if a.state != StateTransferProgress {
-		t.Errorf("expected StateTransferProgress, got %d", a.state)
-	}
-	if a.transfer.FileName != "test.pdf" {
-		t.Errorf("expected test.pdf, got %s", a.transfer.FileName)
-	}
-}
-
-func TestApp_SetPairing(t *testing.T) {
-	a := NewApp()
-	a.SetPairing(&PairingState{PairKey: "123456"})
-	if a.state != StatePairing {
-		t.Errorf("expected StatePairing, got %d", a.state)
-	}
-	if a.pairing.PairKey != "123456" {
-		t.Errorf("expected 123456, got %s", a.pairing.PairKey)
-	}
-}
-
 func TestApp_SetPublicRoomModeCreate(t *testing.T) {
 	a := NewApp()
 	a.SetPublicRoomMode(ModeCreate, "")
-	if a.state != StatePublicRoom {
-		t.Errorf("expected StatePublicRoom, got %d", a.state)
+	if !a.popoverVisible() {
+		t.Error("expected popover to be visible after SetPublicRoomMode")
 	}
 	if a.publicRoomMode != ModeCreate {
 		t.Errorf("expected ModeCreate, got %d", a.publicRoomMode)
@@ -274,6 +239,10 @@ func TestApp_AddMessage(t *testing.T) {
 	a := NewApp()
 	a.AddMessage(RoleInfo, "Hello %s", "world")
 
+	// AddMessage sends through msgCh; drain and process like Update does.
+	msg := <-a.msgCh
+	a.handleChannelMsg(msg)
+
 	if len(a.messageLog) != 1 {
 		t.Fatalf("expected 1 message, got %d", len(a.messageLog))
 	}
@@ -286,23 +255,36 @@ func TestApp_AddMessage(t *testing.T) {
 }
 
 func TestRenderPeerLine_Selected(t *testing.T) {
-	line := renderPeerLine(Peer{DisplayName: "Alice", DeviceName: "Mac", RTCSupported: true}, true)
-	if line != "▸ Alice (Mac) [WebRTC]" {
-		t.Errorf("expected '▸ Alice (Mac) [WebRTC]', got %q", line)
+	pl := NewPeerList(DefaultTheme())
+	line := pl.renderPeerLine(Peer{DisplayName: "Alice", DeviceName: "Mac", RTCSupported: true}, true)
+	for _, want := range []string{"▸", "Alice", "Mac", "⚡"} {
+		if !containsText(line, want) {
+			t.Errorf("expected %q in selected peer line, got %q", want, line)
+		}
 	}
 }
 
 func TestRenderPeerLine_NotSelected(t *testing.T) {
-	line := renderPeerLine(Peer{DisplayName: "Bob", DeviceName: "PC", RTCSupported: false}, false)
-	if line != "  Bob (PC)" {
-		t.Errorf("expected '  Bob (PC)', got %q", line)
+	pl := NewPeerList(DefaultTheme())
+	line := pl.renderPeerLine(Peer{DisplayName: "Bob", DeviceName: "PC", RTCSupported: false}, false)
+	for _, want := range []string{"Bob", "PC"} {
+		if !containsText(line, want) {
+			t.Errorf("expected %q in unselected peer line, got %q", want, line)
+		}
+	}
+	if containsText(line, "▸") {
+		t.Errorf("did not expect selection marker in unselected peer line")
+	}
+	if containsText(line, "⚡") {
+		t.Errorf("did not expect RTC indicator when RTCSupported is false")
 	}
 }
 
 func TestRenderPeerLine_EmptyDisplayName(t *testing.T) {
-	line := renderPeerLine(Peer{DisplayName: "", DeviceName: "Device"}, false)
-	if line != "  Unknown (Device)" {
-		t.Errorf("expected '  Unknown (Device)', got %q", line)
+	pl := NewPeerList(DefaultTheme())
+	line := pl.renderPeerLine(Peer{DisplayName: "", DeviceName: "Device"}, false)
+	if !containsText(line, "Unknown") {
+		t.Errorf("expected 'Unknown' for empty display name, got %q", line)
 	}
 }
 
@@ -311,11 +293,24 @@ func TestTruncate(t *testing.T) {
 		t.Error("should not truncate short strings")
 	}
 	result := truncate("this is a very long filename", 10)
-	if len(result) != 10 {
-		t.Errorf("expected length 10, got %d: %s", len(result), result)
+	if utf8.RuneCountInString(result) != 10 {
+		t.Errorf("expected rune length 10, got %d: %s", utf8.RuneCountInString(result), result)
 	}
 	if result[len(result)-3:] != "..." {
 		t.Errorf("expected trailing ..., got %s", result)
+	}
+
+	// Multi-byte UTF-8: truncation must not split characters.
+	multibyte := "日本語のファイル名テスト" // 12 runes, each 3 bytes
+	got := truncate(multibyte, 8)
+	if utf8.RuneCountInString(got) != 8 {
+		t.Errorf("expected rune length 8, got %d: %s", utf8.RuneCountInString(got), got)
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("truncated multi-byte string is not valid UTF-8: %q", got)
+	}
+	if !strings.HasSuffix(got, "...") {
+		t.Errorf("expected trailing ..., got %s", got)
 	}
 }
 
@@ -331,44 +326,6 @@ func TestSizeSuffix(t *testing.T) {
 	}
 	if sizeSuffix(1024*1024*1024) != "1.0GB" {
 		t.Errorf("expected 1.0GB, got %s", sizeSuffix(1024*1024*1024))
-	}
-}
-
-func TestDirSymbol(t *testing.T) {
-	if dirSymbol(DirSend) != " →" {
-		t.Errorf("expected ' →', got %q", dirSymbol(DirSend))
-	}
-	if dirSymbol(DirRecv) != " ←" {
-		t.Errorf("expected ' ←', got %q", dirSymbol(DirRecv))
-	}
-}
-
-func TestRenderProgressBar(t *testing.T) {
-	bar := renderProgressBar(0)
-	if len(bar) == 0 {
-		t.Error("expected non-empty bar")
-	}
-	if !strings.Contains(bar, "├") || !strings.Contains(bar, "┤") {
-		t.Errorf("expected bar with box chars, got %q", bar)
-	}
-	bar = renderProgressBar(1)
-	if len(bar) == 0 {
-		t.Error("expected non-empty full bar")
-	}
-	bar = renderProgressBar(0.5)
-	if len(bar) == 0 {
-		t.Error("expected non-empty half bar")
-	}
-}
-
-func TestPadLine(t *testing.T) {
-	result := padLine("hello", 10)
-	if len(result) != 10 {
-		t.Errorf("expected length 10, got %d", len(result))
-	}
-	result = padLine("hello world", 10)
-	if len(result) != 11 {
-		t.Errorf("expected length 11 (no padding), got %d", len(result))
 	}
 }
 
@@ -414,7 +371,6 @@ func TestApp_HandleKey_CharacterInput(t *testing.T) {
 func TestApp_HandleKey_Escape_FromPairing(t *testing.T) {
 	a := NewApp()
 	a.state = StatePairing
-	a.pairing = &PairingState{PairKey: "123456"}
 
 	a, _ = a.handleEsc()
 
@@ -423,22 +379,9 @@ func TestApp_HandleKey_Escape_FromPairing(t *testing.T) {
 	}
 }
 
-func TestApp_HandleEnter_PublicRoomWithCode(t *testing.T) {
-	a := NewApp()
-	a.state = StatePublicRoom
-	a.publicRoomCode = "abc12"
-
-	a, _ = a.handleEnter()
-
-	if a.publicRoomCode != "" {
-		t.Errorf("expected publicRoomCode cleared, got %q", a.publicRoomCode)
-	}
-}
-
 func TestApp_HandleKey_Up_NoStateChange(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1"}})
 	a.state = StatePeerList
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
@@ -450,8 +393,7 @@ func TestApp_HandleKey_Up_NoStateChange(t *testing.T) {
 
 func TestApp_HandleKey_Down_NoStateChange(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1"}})
 	a.state = StatePeerList
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -465,9 +407,9 @@ func TestApp_HandleKey_Down_NoStateChange(t *testing.T) {
 
 func TestViewStatusLine_ConnectedNotInRoom(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "TestUser"
-	a.statusLine.Connection = StatusConnected
-	a.statusLine.Discovery = DiscoveryIP
+	a.statusLine.displayName = "TestUser"
+	a.statusLine.connection = StatusConnected
+	a.statusLine.discovery = DiscoveryIP
 
 	result := a.viewStatusLine()
 	if result == "" {
@@ -483,10 +425,10 @@ func TestViewStatusLine_ConnectedNotInRoom(t *testing.T) {
 
 func TestViewStatusLine_ConnectedInPublicRoom(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "TestUser"
-	a.statusLine.Connection = StatusConnected
-	a.statusLine.Discovery = DiscoveryPublicRoom
-	a.statusLine.PublicRoomCode = "abc12"
+	a.statusLine.displayName = "TestUser"
+	a.statusLine.connection = StatusConnected
+	a.statusLine.discovery = DiscoveryPublicRoom
+	a.statusLine.publicRoomCode = "abc12"
 
 	result := a.viewStatusLine()
 	if !strings.Contains(result, "Visible in room ABC12") {
@@ -496,7 +438,7 @@ func TestViewStatusLine_ConnectedInPublicRoom(t *testing.T) {
 
 func TestViewStatusLine_Disconnected(t *testing.T) {
 	a := NewApp()
-	a.statusLine.Connection = StatusDisconnected
+	a.statusLine.connection = StatusDisconnected
 
 	result := a.viewStatusLine()
 	if !strings.Contains(result, "Disconnected") {
@@ -506,7 +448,7 @@ func TestViewStatusLine_Disconnected(t *testing.T) {
 
 func TestViewStatusLine_Connecting(t *testing.T) {
 	a := NewApp()
-	a.statusLine.Connection = StatusConnecting
+	a.statusLine.connection = StatusConnecting
 
 	result := a.viewStatusLine()
 	if !strings.Contains(result, "Connecting") {
@@ -516,7 +458,7 @@ func TestViewStatusLine_Connecting(t *testing.T) {
 
 func TestViewStatusLine_EmptyDisplayName(t *testing.T) {
 	a := NewApp()
-	a.statusLine.Connection = StatusConnected
+	a.statusLine.connection = StatusConnected
 
 	result := a.viewStatusLine()
 	if !strings.Contains(result, "Unknown") {
@@ -526,8 +468,8 @@ func TestViewStatusLine_EmptyDisplayName(t *testing.T) {
 
 func TestViewStatusLine_Truncation(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "ThisIsAVeryLongDisplayNameThatShouldBeTruncated"
-	a.statusLine.Connection = StatusConnected
+	a.statusLine.displayName = "ThisIsAVeryLongDisplayNameThatShouldBeTruncated"
+	a.statusLine.connection = StatusConnected
 
 	result := a.viewStatusLine()
 	if len(result) > 80 {
@@ -540,8 +482,8 @@ func TestViewStatusLine_Truncation(t *testing.T) {
 
 func TestViewStatusLine_EditMode(t *testing.T) {
 	a := NewApp()
-	a.statusLine.EditMode = true
-	a.input = "new"
+	a.statusLine.SetEditMode(true)
+	a.statusLine.editBuffer = "new"
 
 	result := a.viewStatusLine()
 	if !strings.Contains(result, "> new_") {
@@ -553,35 +495,35 @@ func TestViewStatusLine_EditMode(t *testing.T) {
 
 func TestHandleDisplayNameEnter_Valid(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "OldName"
-	a.input = "NewName"
-	a.statusLine.EditMode = true
-
-	a, _ = a.handleDisplayNameEnter()
-
-	if a.statusLine.DisplayName != "NewName" {
-		t.Errorf("expected 'NewName', got %q", a.statusLine.DisplayName)
+	a.statusLine.SetDisplayName("OldName")
+	a.statusLine.SetEditMode(true)
+	// Type "NewName" into the edit buffer via HandleKeyPress.
+	for _, ch := range "NewName" {
+		a.statusLine.HandleKeyPress(tea.KeyPressMsg{Code: ch})
 	}
-	if a.statusLine.EditMode {
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	if a.statusLine.displayName != "NewName" {
+		t.Errorf("expected 'NewName', got %q", a.statusLine.displayName)
+	}
+	if a.statusLine.editMode {
 		t.Error("expected edit mode to be false after confirm")
-	}
-	if a.input != "" {
-		t.Errorf("expected input cleared, got %q", a.input)
 	}
 }
 
 func TestHandleDisplayNameEnter_Empty(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "OldName"
-	a.input = ""
-	a.statusLine.EditMode = true
+	a.statusLine.SetDisplayName("OldName")
+	a.statusLine.SetEditMode(true)
+	// Don't type anything, just press enter.
 
-	a, _ = a.handleDisplayNameEnter()
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 
-	if a.statusLine.DisplayName != "OldName" {
-		t.Errorf("expected no change, got %q", a.statusLine.DisplayName)
+	if a.statusLine.displayName != "OldName" {
+		t.Errorf("expected no change, got %q", a.statusLine.displayName)
 	}
-	if a.statusLine.EditMode {
+	if a.statusLine.editMode {
 		t.Error("expected edit mode to be false after empty rejection")
 	}
 	if len(a.messageLog) != 1 || a.messageLog[0].Role != RoleError {
@@ -591,32 +533,38 @@ func TestHandleDisplayNameEnter_Empty(t *testing.T) {
 
 func TestHandleDisplayNameEnter_WhitespaceOnly(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "OldName"
-	a.input = "   "
-	a.statusLine.EditMode = true
+	a.statusLine.SetDisplayName("OldName")
+	a.statusLine.SetEditMode(true)
+	// Type spaces into the edit buffer.
+	for _, ch := range "   " {
+		a.statusLine.HandleKeyPress(tea.KeyPressMsg{Code: ch})
+	}
 
-	a, _ = a.handleDisplayNameEnter()
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 
-	if a.statusLine.DisplayName != "OldName" {
-		t.Errorf("expected no change for whitespace, got %q", a.statusLine.DisplayName)
+	if a.statusLine.displayName != "OldName" {
+		t.Errorf("expected no change for whitespace, got %q", a.statusLine.displayName)
 	}
 }
 
 func TestHandleDisplayNameEsc(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "OldName"
-	a.input = "NewName"
-	a.statusLine.EditMode = true
-
-	a, _ = a.handleDisplayNameEsc()
-
-	if a.statusLine.DisplayName != "OldName" {
-		t.Errorf("expected no change after escape, got %q", a.statusLine.DisplayName)
+	a.statusLine.SetDisplayName("OldName")
+	a.statusLine.SetEditMode(true)
+	// Type "NewName" into the edit buffer.
+	for _, ch := range "NewName" {
+		a.statusLine.HandleKeyPress(tea.KeyPressMsg{Code: ch})
 	}
-	if a.input != "" {
-		t.Error("expected input cleared after escape")
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+
+	if a.statusLine.displayName != "OldName" {
+		t.Errorf("expected no change after escape, got %q", a.statusLine.displayName)
 	}
-	if a.statusLine.EditMode {
+	if a.statusLine.editBuffer != "" {
+		t.Error("expected edit buffer cleared after escape")
+	}
+	if a.statusLine.editMode {
 		t.Error("expected edit mode to be false after escape")
 	}
 }
@@ -626,24 +574,24 @@ func TestHandleDisplayNameEsc(t *testing.T) {
 func TestSetConnectionStatus_UpdatesStatusLine(t *testing.T) {
 	a := NewApp()
 	a.SetConnectionStatus(StatusConnected)
-	if a.statusLine.Connection != StatusConnected {
+	if a.statusLine.connection != StatusConnected {
 		t.Error("expected statusLine.Connection to be StatusConnected")
 	}
 }
 
 func TestDisplayNameMsg_HandlesMessage(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = ""
-	a.statusLine.DeviceName = ""
+	a.statusLine.displayName = ""
+	a.statusLine.deviceName = ""
 
 	msg := DisplayNameMsg{DisplayName: "TestUser", DeviceName: "MacBook"}
 	model, _ := a.Update(msg)
 	a = model.(*App)
-	if a.statusLine.DisplayName != "TestUser" {
-		t.Errorf("expected 'TestUser', got %q", a.statusLine.DisplayName)
+	if a.statusLine.displayName != "TestUser" {
+		t.Errorf("expected 'TestUser', got %q", a.statusLine.displayName)
 	}
-	if a.statusLine.DeviceName != "MacBook" {
-		t.Errorf("expected 'MacBook', got %q", a.statusLine.DeviceName)
+	if a.statusLine.deviceName != "MacBook" {
+		t.Errorf("expected 'MacBook', got %q", a.statusLine.deviceName)
 	}
 	if a.selfDisplayName != "TestUser" {
 		t.Errorf("expected selfDisplayName 'TestUser', got %q", a.selfDisplayName)
@@ -652,48 +600,48 @@ func TestDisplayNameMsg_HandlesMessage(t *testing.T) {
 
 func TestDisplayNameChangedMsg_HandlesMessage(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "OldName"
+	a.statusLine.displayName = "OldName"
 
 	msg := DisplayNameChangedMsg{DisplayName: "NewName"}
 	model, _ := a.Update(msg)
 	a = model.(*App)
-	if a.statusLine.DisplayName != "NewName" {
-		t.Errorf("expected 'NewName', got %q", a.statusLine.DisplayName)
+	if a.statusLine.displayName != "NewName" {
+		t.Errorf("expected 'NewName', got %q", a.statusLine.displayName)
 	}
 }
 
 func TestPublicRoomMsg_RoomCreated_UpdatesStatusLine(t *testing.T) {
 	a := NewApp()
-	a.statusLine.PublicRoomCode = ""
-	a.statusLine.Discovery = DiscoveryIP
+	a.statusLine.publicRoomCode = ""
+	a.statusLine.discovery = DiscoveryIP
 
 	msg := PublicRoomMsg{
 		RoomCreated: &RoomCreatedMsg{RoomCode: "xyz99"},
 	}
 	model, _ := a.Update(msg)
 	a = model.(*App)
-	if a.statusLine.PublicRoomCode != "xyz99" {
-		t.Errorf("expected 'xyz99', got %q", a.statusLine.PublicRoomCode)
+	if a.statusLine.publicRoomCode != "xyz99" {
+		t.Errorf("expected 'xyz99', got %q", a.statusLine.publicRoomCode)
 	}
-	if a.statusLine.Discovery != DiscoveryPublicRoom {
+	if a.statusLine.discovery != DiscoveryPublicRoom {
 		t.Error("expected DiscoveryPublicRoom")
 	}
 }
 
 func TestPublicRoomMsg_RoomLeft_UpdatesStatusLine(t *testing.T) {
 	a := NewApp()
-	a.statusLine.PublicRoomCode = "abc12"
-	a.statusLine.Discovery = DiscoveryPublicRoom
+	a.statusLine.publicRoomCode = "abc12"
+	a.statusLine.discovery = DiscoveryPublicRoom
 
 	msg := PublicRoomMsg{
 		RoomLeft: &RoomLeftMsg{},
 	}
 	model, _ := a.Update(msg)
 	a = model.(*App)
-	if a.statusLine.PublicRoomCode != "" {
-		t.Errorf("expected empty PublicRoomCode, got %q", a.statusLine.PublicRoomCode)
+	if a.statusLine.publicRoomCode != "" {
+		t.Errorf("expected empty PublicRoomCode, got %q", a.statusLine.publicRoomCode)
 	}
-	if a.statusLine.Discovery != DiscoveryIP {
+	if a.statusLine.discovery != DiscoveryIP {
 		t.Error("expected DiscoveryIP after room left")
 	}
 }
@@ -702,7 +650,7 @@ func TestShowRoomPopover(t *testing.T) {
 	a := NewApp()
 	a.showRoomPopover()
 
-	if !a.popoverVisible {
+	if !a.popoverVisible() {
 		t.Error("expected popoverVisible to be true")
 	}
 	if a.roomPopover == nil {
@@ -715,20 +663,20 @@ func TestHideRoomPopover(t *testing.T) {
 	a.showRoomPopover()
 	a.hideRoomPopover()
 
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Error("expected popoverVisible to be false after hide")
 	}
 }
 
 func TestNewApp_InitializesStatusLine(t *testing.T) {
 	a := NewApp()
-	if a.statusLine.Connection != StatusDisconnected {
-		t.Errorf("expected StatusDisconnected, got %d", a.statusLine.Connection)
+	if a.statusLine.connection != StatusDisconnected {
+		t.Errorf("expected StatusDisconnected, got %d", a.statusLine.connection)
 	}
-	if a.statusLine.Discovery != DiscoveryNone {
-		t.Errorf("expected DiscoveryNone, got %d", a.statusLine.Discovery)
+	if a.statusLine.discovery != DiscoveryNone {
+		t.Errorf("expected DiscoveryNone, got %d", a.statusLine.discovery)
 	}
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Error("expected popoverVisible to be false")
 	}
 }
@@ -737,13 +685,13 @@ func TestNewApp_InitializesStatusLine(t *testing.T) {
 
 func TestApp_HandleKey_J_OpensPopover(t *testing.T) {
 	a := NewApp()
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Fatal("expected popover not visible initially")
 	}
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'j'})
 
-	if !a.popoverVisible {
+	if !a.popoverVisible() {
 		t.Error("expected popoverVisible to be true after j")
 	}
 	if a.roomPopover == nil {
@@ -769,26 +717,19 @@ func TestApp_HandleKey_Esc_ClosesPopover(t *testing.T) {
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Error("expected popoverVisible to be false after esc when popover was visible")
 	}
 }
 
 func TestApp_HandleKey_Esc_FromPublicRoom(t *testing.T) {
 	a := NewApp()
-	a.state = StatePublicRoom
-	a.showRoomPopover() // ensure popover is visible so esc doesn't close it first
+	a.showRoomPopover() // open popover via overlay
 
 	// Popover visible, esc should close it
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if a.popoverVisible {
-		t.Error("expected popover to close first")
-	}
-
-	// Now esc should go back to peer list
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-	if a.state != StatePeerList {
-		t.Errorf("expected state PeerList after esc from public room, got %d", a.state)
+	if a.popoverVisible() {
+		t.Error("expected popover to close after esc")
 	}
 }
 
@@ -799,19 +740,19 @@ func TestApp_Update_KeysDelegateToPublicRoom(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
-	if a.publicRoom == nil {
-		t.Fatal("expected publicRoom to be initialized")
+	if a.roomPopover == nil {
+		t.Fatal("expected roomPopover to be initialized")
 	}
 
-	// Tab should be delegated to publicRoom
+	// Tab should be delegated to roomPopover via overlay
 	model, err := a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
 	a = model.(*App)
 
-	if a.publicRoom.focusedBtn != 1 {
-		t.Errorf("expected publicRoom.focusedBtn to be 1 after tab, got %d", a.publicRoom.focusedBtn)
+	if a.roomPopover.focusedBtn != 1 {
+		t.Errorf("expected roomPopover.focusedBtn to be 1 after tab, got %d", a.roomPopover.focusedBtn)
 	}
 }
 
@@ -859,18 +800,16 @@ func TestIntegration_Quit(t *testing.T) {
 
 func TestIntegration_DisplayNameEdit(t *testing.T) {
 	a := NewApp()
-	a.statusLine.DisplayName = "OldName"
-	a.statusLine.EditMode = false
+	a.statusLine.SetDisplayName("OldName")
 	_, err := a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
 
-	// Enter edit mode (simulate by setting edit mode directly since there's no key binding for it yet)
-	a.statusLine.EditMode = true
-	a.input = ""
+	// Enter edit mode.
+	a.statusLine.SetEditMode(true)
 
-	// Type new name
+	// Type new name via handleKey (which delegates to statusLine.HandleKeyPress).
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'N'})
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'e'})
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'w'})
@@ -879,25 +818,24 @@ func TestIntegration_DisplayNameEdit(t *testing.T) {
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'm'})
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'e'})
 
-	if a.input != "NewName" {
-		t.Errorf("expected input 'NewName', got %q", a.input)
+	if a.statusLine.editBuffer != "NewName" {
+		t.Errorf("expected editBuffer 'NewName', got %q", a.statusLine.editBuffer)
 	}
 
 	// Confirm with enter
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 
-	if a.statusLine.DisplayName != "NewName" {
-		t.Errorf("expected display name 'NewName', got %q", a.statusLine.DisplayName)
+	if a.statusLine.displayName != "NewName" {
+		t.Errorf("expected display name 'NewName', got %q", a.statusLine.displayName)
 	}
-	if a.statusLine.EditMode {
+	if a.statusLine.editMode {
 		t.Error("expected edit mode to be false after confirm")
 	}
 }
 
 func TestIntegration_PeerNavigation(t *testing.T) {
 	a := NewApp()
-	a.peers = []Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}}
-	a.selectedPeer = 0
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}})
 
 	_, err := a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	if err != nil {
@@ -907,22 +845,22 @@ func TestIntegration_PeerNavigation(t *testing.T) {
 	// down
 	model, _ := a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	a = model.(*App)
-	if a.selectedPeer != 1 {
-		t.Errorf("expected selectedPeer 1, got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 1 {
+		t.Errorf("expected selectedPeer 1, got %d", a.peerList.SelectedIndex())
 	}
 
 	// down again
 	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	a = model.(*App)
-	if a.selectedPeer != 2 {
-		t.Errorf("expected selectedPeer 2, got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 2 {
+		t.Errorf("expected selectedPeer 2, got %d", a.peerList.SelectedIndex())
 	}
 
 	// up
 	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	a = model.(*App)
-	if a.selectedPeer != 1 {
-		t.Errorf("expected selectedPeer 1, got %d", a.selectedPeer)
+	if a.peerList.SelectedIndex() != 1 {
+		t.Errorf("expected selectedPeer 1, got %d", a.peerList.SelectedIndex())
 	}
 }
 
@@ -933,12 +871,12 @@ func TestIntegration_PublicRoomCreateFlow(t *testing.T) {
 		t.Fatalf("Update failed: %v", err)
 	}
 
-	// Set public room mode
+	// Set public room mode (opens overlay)
 	a.SetPublicRoomMode(ModeCreate, "")
 
-	// Should have a publicRoom
-	if a.publicRoom == nil {
-		t.Fatal("expected publicRoom to be initialized")
+	// Should have a roomPopover via overlay
+	if a.roomPopover == nil {
+		t.Fatal("expected roomPopover to be initialized")
 	}
 
 	// Simulate room created
@@ -947,11 +885,11 @@ func TestIntegration_PublicRoomCreateFlow(t *testing.T) {
 	})
 	a = model.(*App)
 
-	if a.statusLine.PublicRoomCode != "ABCDE" {
-		t.Errorf("expected room code ABCDE, got %q", a.statusLine.PublicRoomCode)
+	if a.statusLine.publicRoomCode != "ABCDE" {
+		t.Errorf("expected room code ABCDE, got %q", a.statusLine.publicRoomCode)
 	}
-	if !a.publicRoom.inRoom {
-		t.Error("expected publicRoom to be in room")
+	if !a.roomPopover.inRoom {
+		t.Error("expected roomPopover to be in room")
 	}
 }
 
@@ -962,24 +900,25 @@ func TestIntegration_PublicRoomJoinFlow(t *testing.T) {
 		t.Fatalf("Update failed: %v", err)
 	}
 
-	// Set join mode
+	// Set join mode (opens overlay)
 	a.SetPublicRoomMode(ModeJoin, "")
-	if a.publicRoom == nil {
-		t.Fatal("expected publicRoom to be initialized")
+	if a.roomPopover == nil {
+		t.Fatal("expected roomPopover to be initialized")
 	}
 
-	// Type a 5-char code into publicRoom
+	// Type a 5-char code via overlay key events
 	for _, ch := range []rune{'A', 'B', 'C', '1', '2'} {
-		_, _ = a.publicRoom.Update(tea.KeyPressMsg{Text: string(ch)})
+		model, _ := a.Update(tea.KeyPressMsg{Text: string(ch)})
+		a = model.(*App)
 	}
 
-	if a.publicRoom.joinDisabled {
+	if a.roomPopover.joinDisabled {
 		t.Error("expected join to be enabled after typing 5 chars")
 	}
 
-	joined := false
-	a.publicRoom.OnJoin = func(code string) {
-		joined = true
+	joinedCode := ""
+	a.OnJoinRoom = func(code string) {
+		joinedCode = code
 	}
 
 	// Tab to JOIN button (from CLOSE=0 to JOIN=2)
@@ -987,19 +926,18 @@ func TestIntegration_PublicRoomJoinFlow(t *testing.T) {
 	a = model.(*App)
 	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	a = model.(*App)
-	if a.publicRoom.focusedBtn != 2 {
-		t.Fatalf("expected focusedBtn 2 (JOIN), got %d", a.publicRoom.focusedBtn)
+	if a.roomPopover.focusedBtn != 2 {
+		t.Fatalf("expected focusedBtn 2 (JOIN), got %d", a.roomPopover.focusedBtn)
 	}
 
 	// Activate JOIN button
-	model, err = a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	_, err = a.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
-	a = model.(*App)
 
-	if !joined {
-		t.Error("expected OnJoin to be called")
+	if joinedCode != "ABC12" {
+		t.Errorf("expected OnJoinRoom called with ABC12, got %q", joinedCode)
 	}
 }
 
@@ -1010,7 +948,7 @@ func TestIntegration_PopoverOpenClose(t *testing.T) {
 		t.Fatalf("Update failed: %v", err)
 	}
 
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Fatal("expected popover not visible initially")
 	}
 
@@ -1018,7 +956,7 @@ func TestIntegration_PopoverOpenClose(t *testing.T) {
 	model, _ := a.Update(tea.KeyPressMsg{Code: 'j'})
 	a = model.(*App)
 
-	if !a.popoverVisible {
+	if !a.popoverVisible() {
 		t.Error("expected popover visible after j")
 	}
 	if a.roomPopover == nil {
@@ -1029,7 +967,7 @@ func TestIntegration_PopoverOpenClose(t *testing.T) {
 	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	a = model.(*App)
 
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Error("expected popover to be hidden after esc")
 	}
 }
@@ -1068,34 +1006,151 @@ func TestIntegration_RoomCodeInput(t *testing.T) {
 	}
 
 	a.SetPublicRoomMode(ModeJoin, "")
-	if a.publicRoom == nil {
-		t.Fatal("expected publicRoom to be initialized")
+	if a.roomPopover == nil {
+		t.Fatal("expected roomPopover to be initialized")
 	}
 
-	// Type characters into the room code input
+	// Type characters into the room code input via overlay
 	for _, ch := range []rune{'X', 'Y', 'Z', '9', '9'} {
-		_, _ = a.publicRoom.Update(tea.KeyPressMsg{Text: string(ch)})
+		model, _ := a.Update(tea.KeyPressMsg{Text: string(ch)})
+		a = model.(*App)
 	}
 
-	code := a.publicRoom.getCode()
+	code := a.roomPopover.getCode()
 	if code != "XYZ99" {
 		t.Errorf("expected code XYZ99, got %s", code)
 	}
-	if a.publicRoom.focusedInput != 4 {
-		t.Errorf("expected focusedInput 4, got %d", a.publicRoom.focusedInput)
+	if a.roomPopover.focusedInput != 4 {
+		t.Errorf("expected focusedInput 4, got %d", a.roomPopover.focusedInput)
 	}
 }
 
 // === Join/Create Room Close Flow (existing) ===
 
+// === Transfer wiring tests ===
+
+func TestApp_SendFilesMsg_TransitionsToTransferProgress(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Alice"}})
+
+	var sentPeerID string
+	var sentPaths []string
+	a.OnSendFiles = func(peerID string, paths []string) {
+		sentPeerID = peerID
+		sentPaths = paths
+	}
+
+	msg := SendFilesMsg{PeerID: "p1", Paths: []string{"/tmp/test.txt"}}
+	model, _ := a.Update(msg)
+	a = model.(*App)
+
+	if a.state != StateTransferProgress {
+		t.Errorf("expected StateTransferProgress, got %d", a.state)
+	}
+	if a.transferProgress == nil {
+		t.Fatal("expected transferProgress to be set")
+	}
+	if sentPeerID != "p1" {
+		t.Errorf("expected OnSendFiles called with peer p1, got %q", sentPeerID)
+	}
+	if len(sentPaths) != 1 || sentPaths[0] != "/tmp/test.txt" {
+		t.Errorf("expected OnSendFiles called with paths, got %v", sentPaths)
+	}
+}
+
+func TestApp_TransferCompleteMsg_OpensCompletionDialog(t *testing.T) {
+	a := NewApp()
+	a.state = StateTransferProgress
+	tp := NewTransferProgress(a.theme)
+	a.transferProgress = tp
+
+	msg := TransferCompleteMsg{
+		PeerID:    "p1",
+		PeerName:  "Alice",
+		Direction: DirSend,
+		Files:     []FileInfo{{Name: "test.txt", Size: 100}},
+		SaveDir:   ".",
+	}
+	model, _ := a.Update(msg)
+	a = model.(*App)
+
+	if a.state != StateTransferComplete {
+		t.Errorf("expected StateTransferComplete, got %d", a.state)
+	}
+	if a.transferComplete == nil {
+		t.Fatal("expected transferComplete to be set")
+	}
+	if a.transferProgress != nil {
+		t.Error("expected transferProgress to be nil after completion")
+	}
+}
+
+func TestApp_TransferRequestMsg_OpensRequestDialog(t *testing.T) {
+	a := NewApp()
+	a.state = StatePeerList
+
+	msg := TransferRequestMsg{
+		PeerID:    "p1",
+		PeerName:  "Alice",
+		Files:     []FileInfo{{Name: "photo.jpg", Size: 5000}},
+		TotalSize: 5000,
+	}
+	model, _ := a.Update(msg)
+	a = model.(*App)
+
+	if a.state != StateTransferRequest {
+		t.Errorf("expected StateTransferRequest, got %d", a.state)
+	}
+	if a.transferRequest == nil {
+		t.Fatal("expected transferRequest to be set")
+	}
+}
+
+func TestApp_TransferFailedMsg_ShowsError(t *testing.T) {
+	a := NewApp()
+	tp := NewTransferProgress(a.theme)
+	a.transferProgress = tp
+	a.state = StateTransferProgress
+
+	msg := TransferFailedMsg{PeerID: "p1", Error: "rejected"}
+	model, _ := a.Update(msg)
+	a = model.(*App)
+
+	// Should show error in message log
+	found := false
+	for _, m := range a.messageLog {
+		if m.Role == RoleError {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error message in log")
+	}
+}
+
+func TestApp_resolvePeerName(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Alice"}})
+
+	name := a.resolvePeerName("p1")
+	if name != "Alice" {
+		t.Errorf("expected Alice, got %q", name)
+	}
+
+	name = a.resolvePeerName("unknown")
+	if name == "" {
+		t.Error("expected fallback name for unknown peer")
+	}
+}
+
 func TestJoinCreateRoomCloseFlow(t *testing.T) {
 	a := NewApp()
-	a.statusLine.Connection = StatusConnected
-	a.statusLine.Discovery = DiscoveryIP
+	a.statusLine.connection = StatusConnected
+	a.statusLine.discovery = DiscoveryIP
 
 	// Step 1: Show popover (simulates clicking [JOIN...])
 	a.showRoomPopover()
-	if !a.popoverVisible {
+	if !a.popoverVisible() {
 		t.Fatal("expected popover visible after show")
 	}
 
@@ -1104,21 +1159,21 @@ func TestJoinCreateRoomCloseFlow(t *testing.T) {
 		RoomCreated: &RoomCreatedMsg{RoomCode: "ABCDE"},
 	}
 	a.Update(msg)
-	if a.statusLine.PublicRoomCode != "ABCDE" {
-		t.Errorf("expected room code ABCDE, got %q", a.statusLine.PublicRoomCode)
+	if a.statusLine.publicRoomCode != "ABCDE" {
+		t.Errorf("expected room code ABCDE, got %q", a.statusLine.publicRoomCode)
 	}
-	if a.statusLine.Discovery != DiscoveryPublicRoom {
+	if a.statusLine.discovery != DiscoveryPublicRoom {
 		t.Error("expected DiscoveryPublicRoom")
 	}
 
 	// Step 3: Close popover (should stay in room)
 	a.hideRoomPopover()
-	if a.popoverVisible {
+	if a.popoverVisible() {
 		t.Error("expected popover to be hidden")
 	}
 	// Room code should still be set
-	if a.statusLine.PublicRoomCode != "ABCDE" {
-		t.Errorf("expected room code ABCDE after close, got %q", a.statusLine.PublicRoomCode)
+	if a.statusLine.publicRoomCode != "ABCDE" {
+		t.Errorf("expected room code ABCDE after close, got %q", a.statusLine.publicRoomCode)
 	}
 
 	// Step 4: Leave room
@@ -1126,10 +1181,141 @@ func TestJoinCreateRoomCloseFlow(t *testing.T) {
 		RoomLeft: &RoomLeftMsg{},
 	}
 	a.Update(msg)
-	if a.statusLine.PublicRoomCode != "" {
-		t.Errorf("expected empty room code after leave, got %q", a.statusLine.PublicRoomCode)
+	if a.statusLine.publicRoomCode != "" {
+		t.Errorf("expected empty room code after leave, got %q", a.statusLine.publicRoomCode)
 	}
-	if a.statusLine.Discovery != DiscoveryIP {
+	if a.statusLine.discovery != DiscoveryIP {
 		t.Error("expected DiscoveryIP after leave")
+	}
+}
+
+// === Focus gating tests ===
+
+func TestApp_HandleKey_N_EntersEditMode(t *testing.T) {
+	a := NewApp()
+	a.statusLine.SetDisplayName("OldName")
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
+
+	if !a.statusLine.EditMode() {
+		t.Error("expected edit mode to be true after pressing n")
+	}
+}
+
+func TestApp_HandleKey_N_NoOpInEditMode(t *testing.T) {
+	a := NewApp()
+	a.statusLine.SetEditMode(true)
+	// In edit mode, 'n' is typed into the buffer, not processed as a command.
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
+
+	if a.statusLine.EditBuffer() != "n" {
+		t.Errorf("expected 'n' in edit buffer, got %q", a.statusLine.EditBuffer())
+	}
+}
+
+func TestApp_HandleKey_Up_IgnoredWhenFocusNotPeerList(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SelectNext() // index 1
+	a.focus = FocusDialog
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+
+	if a.peerList.SelectedIndex() != 1 {
+		t.Errorf("expected selectedPeer 1 (unchanged), got %d", a.peerList.SelectedIndex())
+	}
+}
+
+func TestApp_HandleKey_Down_IgnoredWhenFocusNotPeerList(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.focus = FocusDialog
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyDown})
+
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0 (unchanged), got %d", a.peerList.SelectedIndex())
+	}
+}
+
+func TestApp_HandleKey_Enter_IgnoredWhenFocusNotPeerList(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer"}})
+	a.focus = FocusDialog
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+
+	if a.state != StatePeerList {
+		t.Errorf("expected state unchanged (StatePeerList), got %d", a.state)
+	}
+	if a.filePicker != nil {
+		t.Error("expected filePicker to be nil when focus is not on peer list")
+	}
+}
+
+func TestApp_HandleKey_T_IgnoredWhenFocusNotPeerList(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1", DisplayName: "Peer"}})
+	a.focus = FocusDialog
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 't'})
+
+	if a.state != StatePeerList {
+		t.Errorf("expected state unchanged, got %d", a.state)
+	}
+	if a.textSend != nil {
+		t.Error("expected textSend to be nil when focus is not on peer list")
+	}
+}
+
+func TestApp_HandleKey_P_IgnoredWhenFocusNotPeerList(t *testing.T) {
+	a := NewApp()
+	a.focus = FocusDialog
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'p'})
+
+	if a.pairedDevices != nil {
+		t.Error("expected pairedDevices to be nil when focus is not on peer list")
+	}
+}
+
+func TestApp_HandleKey_Up_WorksWithFocusPeerList(t *testing.T) {
+	a := NewApp()
+	a.peerList.SetPeers([]Peer{{ID: "p1"}, {ID: "p2"}})
+	a.peerList.SelectNext() // index 1
+	a.focus = FocusPeerList
+
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyUp})
+
+	if a.peerList.SelectedIndex() != 0 {
+		t.Errorf("expected selectedPeer 0, got %d", a.peerList.SelectedIndex())
+	}
+}
+
+func TestApp_Send_LogsOnDrop(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+
+	a := NewApp()
+	a.SetLogger(logger)
+
+	// Fill the channel buffer (capacity 64).
+	for i := 0; i < 64; i++ {
+		a.Send(PeerLeftMsg{PeerID: "fill"})
+	}
+
+	// The next send should be dropped and logged.
+	a.Send(PeerLeftMsg{PeerID: "dropped"})
+
+	if a.DroppedMessages() != 1 {
+		t.Errorf("expected 1 dropped message, got %d", a.DroppedMessages())
+	}
+
+	logOutput := buf.String()
+	if !strings.Contains(logOutput, "message dropped") {
+		t.Errorf("expected 'message dropped' in log output, got %q", logOutput)
+	}
+	if !strings.Contains(logOutput, "PeerLeftMsg") {
+		t.Errorf("expected message type in log output, got %q", logOutput)
 	}
 }

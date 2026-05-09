@@ -73,11 +73,6 @@ type PublicRoom struct {
 	// room code, suitable for embedding in a QR code. This is injected to
 	// avoid hardcoding pairdrop.net in the TUI layer.
 	RoomURL func(roomCode string) string
-
-	// callbacks
-	OnClose func()
-	OnLeave func()
-	OnJoin  func(code string)
 }
 
 // NewPublicRoom creates a new PublicRoom component.
@@ -115,108 +110,6 @@ func (pr *PublicRoom) initInputs() {
 // Init implements tea.Model.
 func (pr *PublicRoom) Init() tea.Cmd {
 	return nil
-}
-
-// Update implements tea.Model.
-func (pr *PublicRoom) Update(msg tea.Msg) (*PublicRoom, tea.Cmd) {
-	switch msg := msg.(type) {
-	case tea.WindowSizeMsg:
-		pr.width = msg.Width
-		pr.height = msg.Height
-		return pr, nil
-
-	case tea.KeyPressMsg:
-		return pr.handleKey(msg)
-	}
-
-	return pr, nil
-}
-
-// handleKey processes keyboard input for the PublicRoom component.
-func (pr *PublicRoom) handleKey(msg tea.KeyPressMsg) (*PublicRoom, tea.Cmd) {
-	// If we're in a room, only handle button navigation/activation
-	if pr.inRoom {
-		return pr.handleRoomKeys(msg)
-	}
-
-	// If we're typing a code, handle input keys
-	return pr.handleJoinKeys(msg)
-}
-
-// handleRoomKeys handles keys when we're in a room (QR visible, JOIN disabled).
-func (pr *PublicRoom) handleRoomKeys(msg tea.KeyPressMsg) (*PublicRoom, tea.Cmd) {
-	switch msg.String() {
-	case "tab":
-		pr.focusedBtn = (pr.focusedBtn + 1) % 3
-		return pr, nil
-	case "shift+tab":
-		pr.focusedBtn = (pr.focusedBtn + 2) % 3
-		return pr, nil
-	case "enter":
-		switch pr.focusedBtn {
-		case 0: // CLOSE
-			if pr.OnClose != nil {
-				pr.OnClose()
-			}
-		case 1: // LEAVE
-			if pr.OnLeave != nil {
-				pr.OnLeave()
-			}
-		}
-		return pr, nil
-	}
-	return pr, nil
-}
-
-// handleJoinKeys handles keys when joining a room (typing code).
-func (pr *PublicRoom) handleJoinKeys(msg tea.KeyPressMsg) (*PublicRoom, tea.Cmd) {
-	// Button navigation
-	switch msg.String() {
-	case "tab":
-		pr.focusedBtn = (pr.focusedBtn + 1) % 3
-		return pr, nil
-	case "shift+tab":
-		pr.focusedBtn = (pr.focusedBtn + 2) % 3
-		return pr, nil
-	case "enter":
-		// Activate focused button
-		switch pr.focusedBtn {
-		case 0: // CLOSE
-			if pr.OnClose != nil {
-				pr.OnClose()
-			}
-		case 1: // LEAVE
-			if pr.OnLeave != nil {
-				pr.OnLeave()
-			}
-		case 2: // JOIN
-			if !pr.joinDisabled {
-				code := pr.getCode()
-				if pr.OnJoin != nil {
-					pr.OnJoin(code)
-				}
-			}
-		}
-		return pr, nil
-	}
-
-	// Character input for the focused textinput
-	key := msg.Key()
-	if key.Text != "" {
-		pr.inputs[pr.focusedInput].SetValue(key.Text)
-		pr.advanceInput()
-		return pr, nil
-	}
-
-	// Backspace
-	if msg.String() == "backspace" && pr.focusedInput > 0 {
-		pr.focusedInput--
-		// Re-focus the previous input
-		cmd := pr.inputs[pr.focusedInput].Focus()
-		return pr, cmd
-	}
-
-	return pr, nil
 }
 
 // advanceInput moves focus to the next input box.
@@ -327,7 +220,7 @@ func (pr *PublicRoom) View() string {
 func (pr *PublicRoom) viewInRoom() string {
 	var sb strings.Builder
 
-	const contentWidth = 50
+	contentWidth := DialogContentWidthWide
 	margin := 0
 	if pr.width > contentWidth+4 {
 		margin = (pr.width - contentWidth) / 2
@@ -393,7 +286,7 @@ func (pr *PublicRoom) viewInRoom() string {
 func (pr *PublicRoom) viewJoinMode() string {
 	var sb strings.Builder
 
-	const contentWidth = 50
+	contentWidth := DialogContentWidthWide
 	margin := 0
 	if pr.width > contentWidth+4 {
 		margin = (pr.width - contentWidth) / 2
@@ -461,6 +354,122 @@ func (pr *PublicRoom) renderInputBoxes() string {
 	return sb.String()
 }
 
+// HandleMouseClick handles a mouse click at component-relative coordinates.
+// Returns an Action if the click was consumed, nil otherwise.
+func (pr *PublicRoom) HandleMouseClick(x, y int) Action {
+	hit := DialogButtonHitTest(pr.View(), 3, DialogContentWidthWide, x, y, 0, 0)
+	switch hit {
+	case 0: // CLOSE
+		return ActionClose{}
+	case 1: // LEAVE
+		return ActionLeaveRoom{}
+	case 2: // JOIN
+		if !pr.joinDisabled {
+			return ActionJoinRoom{RoomCode: pr.getCode()}
+		}
+		return nil
+	}
+	return nil
+}
+
+// PublicRoomDialogID is the unique identifier for PublicRoom dialogs in the
+// Overlay stack.
+const PublicRoomDialogID = "public-room"
+
+// ID implements Dialog.
+func (pr *PublicRoom) ID() string {
+	return PublicRoomDialogID
+}
+
+// HandleMsg implements Dialog. It processes a tea.Msg and returns an Action.
+// Esc returns ActionClose. Button activations return ActionClose,
+// ActionLeaveRoom, or ActionJoinRoom.
+func (pr *PublicRoom) HandleMsg(msg tea.Msg) Action {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		pr.width = msg.Width
+		pr.height = msg.Height
+		return nil
+	case tea.KeyPressMsg:
+		if msg.String() == "esc" {
+			return ActionClose{}
+		}
+		return pr.handleKeyMsg(msg)
+	}
+	return nil
+}
+
+// handleKeyMsg processes keyboard input and returns Actions.
+func (pr *PublicRoom) handleKeyMsg(msg tea.KeyPressMsg) Action {
+	if pr.inRoom {
+		return pr.handleRoomKeys(msg)
+	}
+	return pr.handleJoinKeys(msg)
+}
+
+func (pr *PublicRoom) handleRoomKeys(msg tea.KeyPressMsg) Action {
+	switch msg.String() {
+	case "tab":
+		pr.focusedBtn = (pr.focusedBtn + 1) % 3
+	case "shift+tab":
+		pr.focusedBtn = (pr.focusedBtn + 2) % 3
+	case "enter":
+		switch pr.focusedBtn {
+		case 0:
+			return ActionClose{}
+		case 1:
+			return ActionLeaveRoom{}
+		}
+	}
+	return nil
+}
+
+func (pr *PublicRoom) handleJoinKeys(msg tea.KeyPressMsg) Action {
+	switch msg.String() {
+	case "tab":
+		pr.focusedBtn = (pr.focusedBtn + 1) % 3
+	case "shift+tab":
+		pr.focusedBtn = (pr.focusedBtn + 2) % 3
+	case "enter":
+		switch pr.focusedBtn {
+		case 0:
+			return ActionClose{}
+		case 1:
+			return ActionLeaveRoom{}
+		case 2:
+			if !pr.joinDisabled {
+				return ActionJoinRoom{RoomCode: pr.getCode()}
+			}
+		}
+		return nil
+	}
+
+	// Character input for the focused textinput.
+	key := msg.Key()
+	if key.Text != "" {
+		pr.inputs[pr.focusedInput].SetValue(key.Text)
+		pr.advanceInput()
+		return nil
+	}
+
+	// Backspace.
+	if msg.String() == "backspace" && pr.focusedInput > 0 {
+		pr.focusedInput--
+		pr.inputs[pr.focusedInput].Focus()
+		return nil
+	}
+
+	return nil
+}
+
+// Render implements Dialog. It renders the public room content for the given
+// viewport dimensions.
+func (pr *PublicRoom) Render(width, height int) string {
+	pr.width = width
+	pr.height = height
+	return pr.theme.boxStyle(DialogContentWidthWide).Render(pr.View())
+}
+
 // renderButtons renders the CLOSE / LEAVE / JOIN button row.
 func (pr *PublicRoom) renderButtons() string {
 	closeBtn := Button{Label: "CLOSE", Active: pr.focusedBtn == 0}
@@ -474,5 +483,5 @@ func (pr *PublicRoom) renderButtons() string {
 	}
 
 	buttons := []Button{closeBtn, leaveBtn, joinBtn}
-	return Buttons(buttons, pr.theme.Buttons, 50)
+	return Buttons(buttons, pr.theme.Buttons, DialogContentWidthWide)
 }
