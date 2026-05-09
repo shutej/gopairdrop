@@ -40,7 +40,7 @@ func quietLogger() *slog.Logger {
 
 func TestNewPeerManager(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 	if pm == nil {
 		t.Fatal("NewPeerManager returned nil")
 	}
@@ -51,7 +51,7 @@ func TestNewPeerManager(t *testing.T) {
 
 func TestPeerManager_ConnectToPeer_Deduplicate(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	// ConnectToPeer will fail to create a real WebRTC connection in unit tests
 	// (no real ICE servers), but we can verify deduplication: calling twice
@@ -62,7 +62,7 @@ func TestPeerManager_ConnectToPeer_Deduplicate(t *testing.T) {
 
 func TestPeerManager_RemovePeer_Nonexistent(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	// Removing a nonexistent peer should not panic.
 	pm.RemovePeer("does-not-exist")
@@ -70,7 +70,7 @@ func TestPeerManager_RemovePeer_Nonexistent(t *testing.T) {
 
 func TestPeerManager_Close_Empty(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	// Closing an empty PeerManager should not panic.
 	pm.Close()
@@ -78,7 +78,7 @@ func TestPeerManager_Close_Empty(t *testing.T) {
 
 func TestPeerManager_HandleSignal_NoSender(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	// Signal with no sender should be ignored.
 	pm.HandleSignal(Signal{
@@ -92,7 +92,7 @@ func TestPeerManager_HandleSignal_NoSender(t *testing.T) {
 
 func TestPeerManager_HandleSignal_EmptySenderID(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	// Signal with empty sender ID should be ignored.
 	pm.HandleSignal(Signal{
@@ -107,7 +107,7 @@ func TestPeerManager_HandleSignal_EmptySenderID(t *testing.T) {
 
 func TestPeerManager_GetPeerConn_Nonexistent(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	conn := pm.GetPeerConn("does-not-exist")
 	if conn != nil {
@@ -117,7 +117,7 @@ func TestPeerManager_GetPeerConn_Nonexistent(t *testing.T) {
 
 func TestPeerManager_ConcurrentConnectAndSignal(t *testing.T) {
 	mock := &mockSignalingClient{}
-	pm := NewPeerManager(mock, quietLogger())
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{})
 
 	const peerID = "race-peer"
 	const goroutines = 10
@@ -154,6 +154,44 @@ func TestPeerManager_ConcurrentConnectAndSignal(t *testing.T) {
 
 	// Close should not panic or leak.
 	pm.Close()
+}
+
+func TestPeerManager_CallbacksImmutable(t *testing.T) {
+	// Verify that callbacks set at construction time are readable from
+	// concurrent goroutines without a data race. Run with -race to detect
+	// violations.
+	var dataCalls, disconnCalls sync.WaitGroup
+	dataCalls.Add(10)
+	disconnCalls.Add(10)
+
+	mock := &mockSignalingClient{}
+	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{
+		OnDataReceived: func(peerID string, data []byte) {
+			dataCalls.Done()
+		},
+		OnPeerDisconnected: func(peerID string) {
+			disconnCalls.Done()
+		},
+	})
+	defer pm.Close()
+
+	// Simulate concurrent callback reads (as would happen from WebRTC
+	// goroutines calling the closures installed by wireConnection).
+	for i := 0; i < 10; i++ {
+		go func() {
+			if pm.callbacks.OnDataReceived != nil {
+				pm.callbacks.OnDataReceived("peer-x", []byte("hello"))
+			}
+		}()
+		go func() {
+			if pm.callbacks.OnPeerDisconnected != nil {
+				pm.callbacks.OnPeerDisconnected("peer-x")
+			}
+		}()
+	}
+
+	dataCalls.Wait()
+	disconnCalls.Wait()
 }
 
 func TestRTCConfigFromWSConfig(t *testing.T) {

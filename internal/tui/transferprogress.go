@@ -22,8 +22,12 @@ type TransferProgress struct {
 	peerName string
 
 	// Current file state.
-	fileIdx          int
-	fileName         string
+	fileIdx        int
+	fileName       string
+	fileBytesDone int64
+	fileTotalSize  int64
+
+	// Overall transfer progress.
 	bytesTransferred int64
 	totalBytes       int64
 
@@ -74,11 +78,13 @@ func (t *TransferProgress) SetPeerName(name string) {
 }
 
 // UpdateProgress updates the current file transfer state.
-func (t *TransferProgress) UpdateProgress(fileIdx int, fileName string, bytesTransferred, totalBytes int64) {
+func (t *TransferProgress) UpdateProgress(fileIdx int, fileName string, bytesTransferred, totalBytes, fileBytesDone, fileTotalSize int64) {
 	t.fileIdx = fileIdx
 	t.fileName = fileName
 	t.bytesTransferred = bytesTransferred
 	t.totalBytes = totalBytes
+	t.fileBytesDone = fileBytesDone
+	t.fileTotalSize = fileTotalSize
 	t.updateSpeed()
 }
 
@@ -131,8 +137,8 @@ func (t *TransferProgress) Render(width int) string {
 	pct := t.filePercent()
 	sb.WriteString(t.progress.ViewAs(pct) + fmt.Sprintf(" %d%%\n", int(pct*100)))
 
-	// Bytes transferred / total + speed.
-	sizeLine := fmt.Sprintf("%s / %s", sizeSuffix(t.bytesTransferred), sizeSuffix(t.totalBytes))
+	// Bytes transferred / total + speed (per-file).
+	sizeLine := fmt.Sprintf("%s / %s", sizeSuffix(t.fileBytesDone), sizeSuffix(t.fileTotalSize))
 	if speedStr := t.speedString(); speedStr != "" {
 		sizeLine += "  " + speedStr
 	}
@@ -158,10 +164,10 @@ func (t *TransferProgress) Render(width int) string {
 
 // filePercent returns the current file progress as 0.0-1.0.
 func (t *TransferProgress) filePercent() float64 {
-	if t.totalBytes <= 0 {
+	if t.fileTotalSize <= 0 {
 		return 0
 	}
-	pct := float64(t.bytesTransferred) / float64(t.totalBytes)
+	pct := float64(t.fileBytesDone) / float64(t.fileTotalSize)
 	if pct > 1 {
 		pct = 1
 	}
@@ -170,10 +176,14 @@ func (t *TransferProgress) filePercent() float64 {
 
 // overallPercent returns the overall multi-file progress as 0.0-1.0.
 func (t *TransferProgress) overallPercent() float64 {
-	if t.overallTotal <= 0 {
+	if t.totalBytes <= 0 {
 		return 0
 	}
-	return float64(t.overallCurrent) / float64(t.overallTotal)
+	pct := float64(t.bytesTransferred) / float64(t.totalBytes)
+	if pct > 1 {
+		pct = 1
+	}
+	return pct
 }
 
 // updateSpeed recalculates transfer speed using an exponential moving average

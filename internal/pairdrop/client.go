@@ -31,7 +31,7 @@ func (c ServerConfig) PairingURL(pairKey string) string {
 	if c.WebURL == "" {
 		return ""
 	}
-	return c.WebURL + "/?pairKey=" + pairKey
+	return c.WebURL + "/?pairKey=" + url.QueryEscape(pairKey)
 }
 
 // RoomURL returns the full URL for a public room code, suitable for QR codes.
@@ -40,7 +40,7 @@ func (c ServerConfig) RoomURL(roomCode string) string {
 	if c.WebURL == "" {
 		return ""
 	}
-	return c.WebURL + "/?publicRoomId=" + roomCode
+	return c.WebURL + "/?publicRoomId=" + url.QueryEscape(roomCode)
 }
 
 // DefaultServer is the public PairDrop instance.
@@ -130,8 +130,6 @@ type TransferClient interface {
 }
 
 // Client is a PairDrop WebSocket client.
-
-// Client is a PairDrop WebSocket client.
 type Client struct {
 	conn     *websocket.Conn
 	events   ClientEvents
@@ -218,6 +216,32 @@ func (c *Client) Close() error {
 	c.cancel()
 
 	return c.conn.Close()
+}
+
+// Reconnect resets the client's internal state and establishes a new WebSocket
+// connection to the PairDrop server. It creates fresh event channels so that
+// callers must call Events() again after a successful reconnect. The old
+// readLoop goroutine must have already exited (i.e. the previous events.Close
+// channel was closed) before calling this method.
+func (c *Client) Reconnect() error {
+	c.mu.Lock()
+	// Reset closed flag and create a fresh context.
+	c.closed = false
+	c.cancel()
+	c.ctx, c.cancel = context.WithCancel(context.Background())
+	// Create fresh event channels so that the old (closed) Close channel
+	// doesn't immediately terminate the new event loop.
+	c.events = defaultEvents()
+	c.mu.Unlock()
+
+	return c.Connect()
+}
+
+// IsClosed reports whether the client was intentionally closed via Close().
+func (c *Client) IsClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 // PeerID returns the client's generated peer ID.
@@ -446,15 +470,19 @@ func (c *Client) readLoop() {
 				return
 			}
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseNormalClosure) {
+				wrappedErr := fmt.Errorf("unexpected close: %w", err)
 				select {
-				case c.events.Error <- fmt.Errorf("unexpected close: %w", err):
+				case c.events.Error <- wrappedErr:
 				default:
+					c.logger.Error("error event dropped: channel full", "error", wrappedErr)
 				}
 				return
 			}
+			readErr := fmt.Errorf("read: %w", err)
 			select {
-			case c.events.Error <- fmt.Errorf("read: %w", err):
+			case c.events.Error <- readErr:
 			default:
+				c.logger.Error("error event dropped: channel full", "error", readErr)
 			}
 			return
 		}
@@ -472,6 +500,31 @@ func (c *Client) readLoop() {
 	}
 }
 
+// dispatchCritical sends a value on a channel, blocking until delivered or the
+// client's context is cancelled. It logs an error if the event cannot be
+// delivered because the context was cancelled (i.e. the client is shutting
+// down). Critical events are those whose loss would cause silent protocol
+// failures (signaling, transfer handshake, peer tracking).
+func dispatchCritical[T any](c *Client, ch chan T, val T, msgType string) {
+	select {
+	case ch <- val:
+	case <-c.ctx.Done():
+		c.logger.Error("critical event dropped: client shutting down", "type", msgType)
+	}
+}
+
+// dispatchNonCritical sends a value on a channel without blocking. If the
+// channel buffer is full the event is dropped and a warning is logged.
+// Non-critical events are those where occasional loss is acceptable (e.g.
+// progress updates).
+func dispatchNonCritical[T any](c *Client, ch chan T, val T, msgType string) {
+	select {
+	case ch <- val:
+	default:
+		c.logger.Warn("event dropped: channel full", "type", msgType)
+	}
+}
+
 func (c *Client) dispatch(msg any) {
 	switch m := msg.(type) {
 	case *Ping:
@@ -479,11 +532,8 @@ func (c *Client) dispatch(msg any) {
 			c.logger.Warn("failed to send pong", "error", err)
 		}
 		return
-	case *WSConfig:
-		select {
-		case c.events.WSConfig <- *m:
-		default:
-		}
+
+	// --- Critical: identity & peer tracking ---
 	case *DisplayName:
 		// The server is the authority for the peer ID and its hash. The hash
 		// is computed using a per-instance random secret that is never shared
@@ -494,125 +544,65 @@ func (c *Client) dispatch(msg any) {
 		if m.PeerID != "" {
 			c.peerID = m.PeerID
 		}
-		select {
-		case c.events.DisplayName <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.DisplayName, *m, string(MessageDisplayName))
 	case *PeerJoined:
-		select {
-		case c.events.PeerJoined <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.PeerJoined, *m, string(MessagePeerJoined))
 	case *Peers:
-		select {
-		case c.events.Peers <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.Peers, *m, string(MessagePeers))
 	case *PeerLeft:
-		select {
-		case c.events.PeerLeft <- *m:
-		default:
-		}
-	case *PairDeviceInitiated:
-		select {
-		case c.events.PairDeviceInitiated <- *m:
-		default:
-		}
-	case *PairDeviceJoined:
-		select {
-		case c.events.PairDeviceJoined <- *m:
-		default:
-		}
-	case *PairDeviceCanceled:
-		select {
-		case c.events.PairDeviceCanceled <- *m:
-		default:
-		}
-	case *PublicRoomCreated:
-		select {
-		case c.events.PublicRoomCreated <- *m:
-		default:
-		}
-	case *PublicRoomLeft:
-		select {
-		case c.events.PublicRoomLeft <- *m:
-		default:
-		}
-	case *PublicRoomIDInvalid:
-		select {
-		case c.events.PublicRoomIDInvalid <- *m:
-		default:
-		}
-	case *PairDeviceJoinKeyInvalid:
-		select {
-		case c.events.PairDeviceJoinKeyInvalid <- *m:
-		default:
-		}
-	case *JoinKeyRateLimit:
-		select {
-		case c.events.JoinKeyRateLimit <- *m:
-		default:
-		}
-	case *SecretRoomDeleted:
-		select {
-		case c.events.SecretRoomDeleted <- *m:
-		default:
-		}
-	case *RoomSecretRegenerated:
-		select {
-		case c.events.RoomSecretRegenerated <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.PeerLeft, *m, string(MessagePeerLeft))
+
+	// --- Critical: WebRTC signaling ---
 	case *Signal:
-		select {
-		case c.events.Signal <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.Signal, *m, string(MessageSignal))
+
+	// --- Critical: file transfer protocol ---
 	case *Request:
-		select {
-		case c.events.Request <- *m:
-		default:
-		}
-	case *Progress:
-		select {
-		case c.events.Progress <- *m:
-		default:
-		}
-	case *FileTransferComplete:
-		select {
-		case c.events.FileTransferComplete <- *m:
-		default:
-		}
-	case *MessageTransferComplete:
-		select {
-		case c.events.MessageTransferComplete <- *m:
-		default:
-		}
-	case *FileHeader:
-		select {
-		case c.events.FileHeader <- *m:
-		default:
-		}
-	case *PartitionReceived:
-		select {
-		case c.events.PartitionReceived <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.Request, *m, string(MessageRequest))
 	case *FilesTransferResponse:
-		select {
-		case c.events.FilesTransferResponse <- *m:
-		default:
-		}
+		dispatchCritical(c, c.events.FilesTransferResponse, *m, string(MessageFilesTransferResponse))
+	case *FileHeader:
+		dispatchCritical(c, c.events.FileHeader, *m, string(MessageHeader))
+	case *PartitionReceived:
+		dispatchCritical(c, c.events.PartitionReceived, *m, string(MessagePartitionReceived))
+	case *FileTransferComplete:
+		dispatchCritical(c, c.events.FileTransferComplete, *m, string(MessageFileTransferComplete))
+	case *MessageTransferComplete:
+		dispatchCritical(c, c.events.MessageTransferComplete, *m, string(MessageMessageTransferComplete))
+
+	// --- Critical: pairing flow ---
+	case *PairDeviceInitiated:
+		dispatchCritical(c, c.events.PairDeviceInitiated, *m, string(MessagePairDeviceInitiated))
+	case *PairDeviceJoined:
+		dispatchCritical(c, c.events.PairDeviceJoined, *m, string(MessagePairDeviceJoined))
+	case *PairDeviceCanceled:
+		dispatchCritical(c, c.events.PairDeviceCanceled, *m, string(MessagePairDeviceCanceled))
+
+	// --- Non-critical: room management notifications ---
+	case *WSConfig:
+		dispatchNonCritical(c, c.events.WSConfig, *m, string(MessageWSConfig))
+	case *PublicRoomCreated:
+		dispatchNonCritical(c, c.events.PublicRoomCreated, *m, string(MessagePublicRoomCreated))
+	case *PublicRoomLeft:
+		dispatchNonCritical(c, c.events.PublicRoomLeft, *m, string(MessagePublicRoomLeft))
+	case *PublicRoomIDInvalid:
+		dispatchNonCritical(c, c.events.PublicRoomIDInvalid, *m, string(MessagePublicRoomIDInvalid))
+	case *PairDeviceJoinKeyInvalid:
+		dispatchNonCritical(c, c.events.PairDeviceJoinKeyInvalid, *m, string(MessagePairDeviceJoinKeyInvalid))
+	case *JoinKeyRateLimit:
+		dispatchNonCritical(c, c.events.JoinKeyRateLimit, *m, string(MessageJoinKeyRateLimit))
+	case *SecretRoomDeleted:
+		dispatchNonCritical(c, c.events.SecretRoomDeleted, *m, string(MessageSecretRoomDeleted))
+	case *RoomSecretRegenerated:
+		dispatchNonCritical(c, c.events.RoomSecretRegenerated, *m, string(MessageRoomSecretRegenerated))
+
+	// --- Non-critical: progress & cosmetic updates ---
+	case *Progress:
+		dispatchNonCritical(c, c.events.Progress, *m, string(MessageProgress))
 	case *Text:
-		select {
-		case c.events.Text <- *m:
-		default:
-		}
+		dispatchNonCritical(c, c.events.Text, *m, string(MessageText))
 	case *DisplayNameChanged:
-		select {
-		case c.events.DisplayNameChanged <- *m:
-		default:
-		}
+		dispatchNonCritical(c, c.events.DisplayNameChanged, *m, string(MessageDisplayNameChanged))
 	}
 }
 

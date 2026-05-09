@@ -159,8 +159,12 @@ type TransferProgressMsg struct {
 	FileIndex int
 	FileTotal int
 	Progress  float64 // 0.0 to 1.0
-	BytesDone int64
-	TotalSize int64
+	BytesDone int64   // overall transfer bytes done
+	TotalSize int64   // overall transfer total size
+
+	// Per-file progress (separate from overall transfer progress).
+	FileBytesDone int64 // bytes done for the current file
+	FileTotalSize  int64 // total size of the current file
 }
 
 // TransferCompleteMsg signals a transfer finished successfully.
@@ -247,6 +251,14 @@ type SecretRoomDeletedMsg struct {
 type RoomSecretRegeneratedMsg struct {
 	OldRoomSecret string
 	NewRoomSecret string
+}
+
+// --- Paired device loading ---
+
+// PairedDevicesLoadedMsg delivers asynchronously loaded paired devices to the
+// Update loop so that file I/O does not block the TUI goroutine.
+type PairedDevicesLoadedMsg struct {
+	Devices []PairedDevice
 }
 
 // --- Toast types ---

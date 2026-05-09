@@ -22,28 +22,33 @@ const (
 )
 
 // ProgressCallback is called with progress updates (0.0 to 1.0).
-type ProgressCallback func(fileIndex, fileTotal int, fileName string, progress float64)
+// fileBytesDone and fileTotalSize track per-file byte progress.
+type ProgressCallback func(fileIndex, fileTotal int, fileName string, progress float64, fileBytesDone, fileTotalSize int64)
+
+// PeerReceive tracks the receive state for a single peer's incoming transfer.
+type PeerReceive struct {
+	file   *os.File
+	header *pairdrop.FileHeader
+	bytes  int64
+	total  int64 // sum of all file sizes in the current transfer
+	done   int64 // bytes completed from prior files
+	index  int
+	count  int
+}
 
 // TransferManager handles file and text transfers.
 type TransferManager struct {
-	conn       *webrtc.Connection
-	client     pairdrop.TransferClient
-	logger     *slog.Logger
-	handler    *MessageHandler
-	progressCB ProgressCallback
-	saveDir    string // directory for saving received files
-	mu         sync.Mutex
-	peers      map[string]*PeerTransfer
-	cancelFn   context.CancelFunc // cancels the active send transfer
-
-	// Receive state: tracks the file currently being written.
-	recvFile   *os.File
-	recvHeader *pairdrop.FileHeader
-	recvBytes  int64
-	recvTotal  int64 // sum of all file sizes in the current transfer
-	recvDone   int64 // bytes completed from prior files
-	recvIndex  int
-	recvCount  int
+	conn         *webrtc.Connection
+	client       pairdrop.TransferClient
+	logger       *slog.Logger
+	handler      *MessageHandler
+	progressCB   ProgressCallback
+	saveDir      string // directory for saving received files
+	mu           sync.Mutex
+	peers        map[string]*PeerTransfer
+	recvPeers    map[string]*PeerReceive
+	activePeerID string             // explicitly tracked active peer
+	cancelFn     context.CancelFunc // cancels the active send transfer
 }
 
 // PeerTransfer tracks the state of a transfer with a specific peer.
@@ -63,9 +68,10 @@ type PeerTransfer struct {
 // The connection can be set later via SetConnection before sending files.
 func NewTransferManager(client pairdrop.TransferClient, logger *slog.Logger) *TransferManager {
 	tm := &TransferManager{
-		client: client,
-		logger: logger,
-		peers:  make(map[string]*PeerTransfer),
+		client:    client,
+		logger:    logger,
+		peers:     make(map[string]*PeerTransfer),
+		recvPeers: make(map[string]*PeerReceive),
 	}
 
 	tm.handler = NewMessageHandler(tm, logger)
@@ -94,18 +100,18 @@ func (tm *TransferManager) SetConnection(conn *webrtc.Connection) {
 	tm.conn = conn
 }
 
-// HandleDataMessage processes an incoming data channel message.
+// HandleDataMessage processes an incoming data channel message from a peer.
 // Called by PeerManager.OnDataReceived to route data to the transfer handler.
 // JSON messages (file headers, completion signals) are routed to the message
 // handler. Raw binary data is treated as a file chunk and written to disk.
-func (tm *TransferManager) HandleDataMessage(data []byte) {
+func (tm *TransferManager) HandleDataMessage(peerID string, data []byte) {
 	// JSON messages always start with '{'.
 	if len(data) > 0 && data[0] == '{' {
-		tm.handler.HandleMessage(data)
+		tm.handler.HandleMessage(peerID, data)
 		return
 	}
 	// Binary data: write to the current receive file.
-	tm.writeChunk(data)
+	tm.writeChunk(peerID, data)
 }
 
 // SetProgressCallback sets the progress callback.
@@ -145,6 +151,7 @@ func (tm *TransferManager) SendFiles(peerID string, filePaths []string) error {
 		fileTotal:    len(files),
 		fileIndex:    0,
 	}
+	tm.activePeerID = peerID
 	tm.mu.Unlock()
 
 	// Send transfer request.
@@ -171,14 +178,11 @@ func (tm *TransferManager) RejectTransfer(peerID string, reason string) error {
 	return tm.client.SendFilesTransferResponse(false, reason)
 }
 
-// ActivePeerID returns the peer ID of the first active transfer, or empty string.
+// ActivePeerID returns the peer ID of the active transfer, or empty string.
 func (tm *TransferManager) ActivePeerID() string {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	for id := range tm.peers {
-		return id
-	}
-	return ""
+	return tm.activePeerID
 }
 
 // SendNextFile sends the next file in the queue.
@@ -283,8 +287,13 @@ func (tm *TransferManager) SendNextFile(peerID string) error {
 				cb := tm.progressCB
 				tm.mu.Unlock()
 				if cb != nil {
-					progress := float64(pt.bytesSent) / float64(currentFile.Size)
-					cb(pt.fileIndex, pt.fileTotal, currentFile.Name, progress)
+					var progress float64
+					if currentFile.Size > 0 {
+						progress = float64(pt.bytesSent) / float64(currentFile.Size)
+					} else {
+						progress = 1.0
+					}
+					cb(pt.fileIndex, pt.fileTotal, currentFile.Name, progress, pt.bytesSent, currentFile.Size)
 				}
 			}
 
@@ -317,6 +326,7 @@ func (tm *TransferManager) SendNextFile(peerID string) error {
 		} else {
 			tm.mu.Lock()
 			tm.cancelFn = nil
+			delete(tm.peers, peerID)
 			tm.mu.Unlock()
 			_ = tm.client.SendMessageTransferComplete()
 		}
@@ -337,56 +347,79 @@ func (tm *TransferManager) CancelTransfer(peerID string) {
 
 	if peerID != "" {
 		delete(tm.peers, peerID)
+		if tm.activePeerID == peerID {
+			tm.activePeerID = ""
+		}
 	} else {
 		// Cancel all peers.
 		for id := range tm.peers {
 			delete(tm.peers, id)
 		}
+		tm.activePeerID = ""
 	}
 
 	tm.logger.Info("transfer canceled", "peer", peerID)
 }
 
 // SetRecvMeta configures the expected total size and file count for an
-// incoming transfer. Call this when a transfer request is accepted so that
-// progress reporting works across multiple files.
-func (tm *TransferManager) SetRecvMeta(totalSize int64, fileCount int) {
+// incoming transfer from a specific peer. Call this when a transfer request
+// is accepted so that progress reporting works across multiple files.
+func (tm *TransferManager) SetRecvMeta(peerID string, totalSize int64, fileCount int) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	tm.recvTotal = totalSize
-	tm.recvCount = fileCount
-	tm.recvDone = 0
-	tm.recvIndex = 0
+	pr := tm.getOrCreateRecvPeer(peerID)
+	pr.total = totalSize
+	pr.count = fileCount
+	pr.done = 0
+	pr.index = 0
 }
 
-// OnFileHeader is called when a file header is received.
+// getOrCreateRecvPeer returns the PeerReceive for the given peer, creating one
+// if it doesn't exist. Must be called with tm.mu held.
+func (tm *TransferManager) getOrCreateRecvPeer(peerID string) *PeerReceive {
+	pr, ok := tm.recvPeers[peerID]
+	if !ok {
+		pr = &PeerReceive{}
+		tm.recvPeers[peerID] = pr
+	}
+	return pr
+}
+
+// OnFileHeader is called when a file header is received from a peer.
 // It opens a new file in SaveDir for writing.
-func (tm *TransferManager) OnFileHeader(header pairdrop.FileHeader) {
+func (tm *TransferManager) OnFileHeader(peerID string, header pairdrop.FileHeader) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
-	tm.logger.Info("received file header", "name", header.Name, "size", header.Size)
+	tm.logger.Info("received file header", "peer", peerID, "name", header.Name, "size", header.Size)
+
+	pr := tm.getOrCreateRecvPeer(peerID)
 
 	// Close any previously open file (shouldn't happen in normal flow).
-	if tm.recvFile != nil {
-		_ = tm.recvFile.Close()
-		tm.recvFile = nil
+	if pr.file != nil {
+		_ = pr.file.Close()
+		pr.file = nil
 	}
 
 	if tm.saveDir == "" {
 		tm.logger.Warn("no save directory configured, received files will be discarded")
-		tm.recvHeader = &header
+		pr.header = &header
 		return
 	}
 
 	// Ensure the save directory exists.
 	if err := os.MkdirAll(tm.saveDir, 0o755); err != nil {
 		tm.logger.Error("failed to create save directory", "path", tm.saveDir, "error", err)
-		tm.recvHeader = &header
+		pr.header = &header
 		return
 	}
 
-	dest := filepath.Join(tm.saveDir, sanitizeFilename(filepath.Base(header.Name)))
+	dest, err := safeDest(tm.saveDir, header.Name)
+	if err != nil {
+		tm.logger.Error("unsafe file name rejected", "name", header.Name, "error", err)
+		pr.header = &header
+		return
+	}
 
 	// Avoid overwriting existing files by appending a numeric suffix.
 	dest = uniquePath(dest)
@@ -394,66 +427,71 @@ func (tm *TransferManager) OnFileHeader(header pairdrop.FileHeader) {
 	f, err := os.Create(filepath.Clean(dest))
 	if err != nil {
 		tm.logger.Error("failed to create receive file", "path", dest, "error", err)
-		tm.recvHeader = &header
+		pr.header = &header
 		return
 	}
 
-	tm.recvFile = f
-	tm.recvHeader = &header
-	tm.recvBytes = 0
+	pr.file = f
+	pr.header = &header
+	pr.bytes = 0
 }
 
-// OnFileComplete is called when a file transfer completes.
-// It closes the open receive file.
-func (tm *TransferManager) OnFileComplete() {
+// OnFileComplete is called when a file transfer from a peer completes.
+// It closes the open receive file for that peer.
+func (tm *TransferManager) OnFileComplete(peerID string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
-	if tm.recvFile != nil {
-		_ = tm.recvFile.Close()
-		tm.recvFile = nil
+	pr := tm.getOrCreateRecvPeer(peerID)
+
+	if pr.file != nil {
+		_ = pr.file.Close()
+		pr.file = nil
 	}
 
 	name := ""
-	var fileSize int64
-	if tm.recvHeader != nil {
-		name = tm.recvHeader.Name
-		fileSize = tm.recvHeader.Size
+	if pr.header != nil {
+		name = pr.header.Name
 	}
-	tm.recvDone += fileSize
-	tm.recvIndex++
-	tm.recvHeader = nil
-	tm.recvBytes = 0
+	pr.done += pr.bytes
+	pr.index++
+	pr.header = nil
+	pr.bytes = 0
 
-	tm.logger.Info("file transfer complete", "name", name)
+	tm.logger.Info("file transfer complete", "peer", peerID, "name", name)
 }
 
-// writeChunk writes a binary chunk to the current receive file.
-func (tm *TransferManager) writeChunk(data []byte) {
+// writeChunk writes a binary chunk to the receive file for the given peer.
+func (tm *TransferManager) writeChunk(peerID string, data []byte) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
 
-	if tm.recvFile != nil {
-		if _, err := tm.recvFile.Write(data); err != nil {
-			tm.logger.Error("failed to write chunk", "error", err)
+	pr, ok := tm.recvPeers[peerID]
+	if !ok {
+		return
+	}
+
+	if pr.file != nil {
+		if _, err := pr.file.Write(data); err != nil {
+			tm.logger.Error("failed to write chunk", "peer", peerID, "error", err)
 		}
 	}
 
-	tm.recvBytes += int64(len(data))
+	pr.bytes += int64(len(data))
 
 	// Report progress.
-	if tm.progressCB != nil && tm.recvHeader != nil {
+	if tm.progressCB != nil && pr.header != nil {
 		var progress float64
-		if tm.recvTotal > 0 {
-			progress = float64(tm.recvDone+tm.recvBytes) / float64(tm.recvTotal)
-		} else if tm.recvHeader.Size > 0 {
-			progress = float64(tm.recvBytes) / float64(tm.recvHeader.Size)
+		if pr.total > 0 {
+			progress = float64(pr.done+pr.bytes) / float64(pr.total)
+		} else if pr.header.Size > 0 {
+			progress = float64(pr.bytes) / float64(pr.header.Size)
 		}
-		count := tm.recvCount
+		count := pr.count
 		if count == 0 {
 			count = 1
 		}
-		tm.progressCB(tm.recvIndex, count, tm.recvHeader.Name, progress)
+		tm.progressCB(pr.index, count, pr.header.Name, progress, pr.bytes, pr.header.Size)
 	}
 }
 
@@ -466,6 +504,35 @@ func sanitizeFilename(name string) string {
 		return "download"
 	}
 	return sanitized
+}
+
+// safeDest builds a destination path from a received file name and verifies
+// that the result is contained within saveDir. This prevents path-traversal
+// attacks where a malicious sender crafts a name (e.g. "../../etc/passwd"
+// or "C:\evil.exe" on Windows) to write outside the download directory.
+func safeDest(saveDir, name string) (string, error) {
+	dest := filepath.Join(saveDir, sanitizeFilename(filepath.Base(name)))
+	dest = filepath.Clean(dest)
+
+	// Resolve to absolute paths so Rel produces a reliable answer.
+	absSaveDir, err := filepath.Abs(saveDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve save dir: %w", err)
+	}
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return "", fmt.Errorf("resolve dest: %w", err)
+	}
+
+	rel, err := filepath.Rel(absSaveDir, absDest)
+	if err != nil {
+		return "", fmt.Errorf("compute relative path: %w", err)
+	}
+	if strings.HasPrefix(rel, "..") {
+		return "", fmt.Errorf("path traversal detected: %q resolves outside save directory", name)
+	}
+
+	return dest, nil
 }
 
 // uniquePath returns a path that does not collide with existing files.
@@ -526,8 +593,8 @@ func detectMIME(path string, info os.FileInfo) string {
 
 // TransferReceiver defines the callbacks for file transfer events.
 type TransferReceiver interface {
-	OnFileHeader(header pairdrop.FileHeader)
-	OnFileComplete()
+	OnFileHeader(peerID string, header pairdrop.FileHeader)
+	OnFileComplete(peerID string)
 }
 
 // MessageHandler processes incoming data channel messages.
@@ -545,7 +612,7 @@ func NewMessageHandler(transfer TransferReceiver, logger *slog.Logger) *MessageH
 }
 
 // HandleMessage routes incoming messages to the appropriate handler.
-func (h *MessageHandler) HandleMessage(data []byte) {
+func (h *MessageHandler) HandleMessage(peerID string, data []byte) {
 	var wrapper struct {
 		Type string `json:"type"`
 	}
@@ -561,8 +628,8 @@ func (h *MessageHandler) HandleMessage(data []byte) {
 			h.logger.Warn("failed to parse file header", "error", err)
 			return
 		}
-		h.transfer.OnFileHeader(header)
+		h.transfer.OnFileHeader(peerID, header)
 	case string(pairdrop.MessageFileTransferComplete):
-		h.transfer.OnFileComplete()
+		h.transfer.OnFileComplete(peerID)
 	}
 }

@@ -254,6 +254,24 @@ func TestApp_AddMessage(t *testing.T) {
 	}
 }
 
+func TestApp_AddMessage_TrimsOldMessages(t *testing.T) {
+	a := NewApp()
+
+	// Fill beyond the cap.
+	for i := range maxMessageLog + 50 {
+		a.addMessage(RoleInfo, "msg %d", i)
+	}
+
+	if len(a.messageLog) != maxMessageLog {
+		t.Fatalf("expected %d messages, got %d", maxMessageLog, len(a.messageLog))
+	}
+
+	// Oldest retained message should be #50 (0-indexed).
+	if a.messageLog[0].Text != "msg 50" {
+		t.Errorf("expected first message 'msg 50', got %q", a.messageLog[0].Text)
+	}
+}
+
 func TestRenderPeerLine_Selected(t *testing.T) {
 	pl := NewPeerList(DefaultTheme())
 	line := pl.renderPeerLine(Peer{DisplayName: "Alice", DeviceName: "Mac", RTCSupported: true}, true)
@@ -1143,6 +1161,40 @@ func TestApp_TransferFailedMsg_ShowsError(t *testing.T) {
 	}
 	if !found {
 		t.Error("expected error message in log")
+	}
+
+	// Should transition back to peer list and clear progress
+	if a.state != StatePeerList {
+		t.Errorf("expected StatePeerList after failure, got %d", a.state)
+	}
+	if a.focus != FocusPeerList {
+		t.Errorf("expected FocusPeerList after failure, got %d", a.focus)
+	}
+	if a.transferProgress != nil {
+		t.Error("expected transferProgress to be nil after failure")
+	}
+}
+
+func TestApp_TransferFailed_NoDoubleCancelOnEscape(t *testing.T) {
+	a := NewApp()
+	cancelCount := 0
+	a.OnCancelTransfer = func(peerID string) { cancelCount++ }
+	tp := NewTransferProgress(a.theme)
+	a.transferProgress = tp
+	a.state = StateTransferProgress
+
+	// Simulate transfer failure.
+	msg := TransferFailedMsg{PeerID: "p1", Error: "connection lost"}
+	model, _ := a.Update(msg)
+	a = model.(*App)
+
+	// Now pressing Escape should NOT call OnCancelTransfer because
+	// we're back on StatePeerList, not StateTransferProgress.
+	model, _ = a.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	a = model.(*App)
+
+	if cancelCount != 0 {
+		t.Errorf("expected no cancel calls after failed transfer, got %d", cancelCount)
 	}
 }
 

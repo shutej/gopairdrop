@@ -1,7 +1,10 @@
 package pairdrop
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"testing"
 )
 
@@ -143,6 +146,33 @@ func TestParseMessage_Request(t *testing.T) {
 	}
 	if r.Header[0].Name != "test.pdf" {
 		t.Errorf("expected test.pdf, got %s", r.Header[0].Name)
+	}
+}
+
+func TestParseMessage_RequestWithSender(t *testing.T) {
+	data := `{"type":"request","sender":{"id":"peer-abc","name":{"displayName":"Alice","deviceName":"Laptop"},"rtcSupported":true},"header":[{"name":"photo.jpg","mime":"image/jpeg","size":2048}],"totalSize":2048}`
+	msg, err := ParseMessage([]byte(data))
+	if err != nil {
+		t.Fatalf("ParseMessage failed: %v", err)
+	}
+	r, ok := msg.(*Request)
+	if !ok {
+		t.Fatalf("expected *Request, got %T", msg)
+	}
+	if r.Sender == nil {
+		t.Fatal("expected Sender to be set")
+	}
+	if r.Sender.ID != "peer-abc" {
+		t.Errorf("expected sender ID peer-abc, got %s", r.Sender.ID)
+	}
+	if r.Sender.Name.DisplayName != "Alice" {
+		t.Errorf("expected sender display name Alice, got %s", r.Sender.Name.DisplayName)
+	}
+	if len(r.Header) != 1 {
+		t.Fatalf("expected 1 header, got %d", len(r.Header))
+	}
+	if r.Header[0].Name != "photo.jpg" {
+		t.Errorf("expected photo.jpg, got %s", r.Header[0].Name)
 	}
 }
 
@@ -586,9 +616,19 @@ func TestRoundTrip_PublicRoomCreated(t *testing.T) {
 	}
 }
 
+func testClient() *Client {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Client{
+		events: defaultEvents(),
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ctx:    ctx,
+		cancel: cancel,
+	}
+}
+
 func TestDispatchDisplayName_UpdatesPeerIDAndHash(t *testing.T) {
-	events := defaultEvents()
-	c := &Client{events: events}
+	c := testClient()
+	defer c.cancel()
 	c.peerID = "original-id"
 	c.peerHash = ""
 
@@ -610,8 +650,8 @@ func TestDispatchDisplayName_UpdatesPeerIDAndHash(t *testing.T) {
 }
 
 func TestDispatchDisplayName_KeepsOriginalWhenEmpty(t *testing.T) {
-	events := defaultEvents()
-	c := &Client{events: events}
+	c := testClient()
+	defer c.cancel()
 	c.peerID = "original-id"
 	c.peerHash = "original-hash"
 
@@ -629,5 +669,173 @@ func TestDispatchDisplayName_KeepsOriginalWhenEmpty(t *testing.T) {
 	}
 	if c.PeerIDHash() != "original-hash" {
 		t.Errorf("expected peer hash 'original-hash', got %q", c.PeerIDHash())
+	}
+}
+
+func TestDispatchCritical_DeliversWhenBufferAvailable(t *testing.T) {
+	c := testClient()
+	defer c.cancel()
+
+	c.dispatch(&Signal{
+		Type: MessageSignal,
+		To:   "peer1",
+		SDP:  &SessionDescription{Type: "offer", SDP: "v=0"},
+	})
+
+	select {
+	case sig := <-c.events.Signal:
+		if sig.To != "peer1" {
+			t.Errorf("expected To=peer1, got %s", sig.To)
+		}
+	default:
+		t.Fatal("expected Signal to be delivered")
+	}
+}
+
+func TestDispatchCritical_BlocksUntilContextCancelled(t *testing.T) {
+	c := testClient()
+
+	// Fill the Signal channel buffer completely.
+	for range 64 {
+		c.events.Signal <- Signal{}
+	}
+
+	// dispatch should block until context is cancelled.
+	done := make(chan struct{})
+	go func() {
+		c.dispatch(&Signal{
+			Type: MessageSignal,
+			To:   "peer1",
+		})
+		close(done)
+	}()
+
+	// Cancel the context to unblock the dispatch.
+	c.cancel()
+
+	<-done // Should complete now that context is cancelled.
+}
+
+func TestDispatchNonCritical_DropsWhenBufferFull(t *testing.T) {
+	c := testClient()
+	defer c.cancel()
+
+	// Fill the Progress channel buffer completely.
+	for range 64 {
+		c.events.Progress <- Progress{}
+	}
+
+	// dispatch should not block for non-critical messages.
+	done := make(chan struct{})
+	go func() {
+		c.dispatch(&Progress{
+			Type:     MessageProgress,
+			Progress: 0.5,
+		})
+		close(done)
+	}()
+
+	<-done // Should complete immediately without blocking.
+
+	// Verify the channel is still full with the original messages (new one was dropped).
+	if len(c.events.Progress) != 64 {
+		t.Errorf("expected channel to remain at 64, got %d", len(c.events.Progress))
+	}
+}
+
+func TestDispatchCritical_AllCriticalTypesDelivered(t *testing.T) {
+	c := testClient()
+	defer c.cancel()
+
+	// Dispatch each critical message type and verify delivery.
+	c.dispatch(&Signal{Type: MessageSignal, To: "p1"})
+	select {
+	case <-c.events.Signal:
+	default:
+		t.Error("Signal not delivered")
+	}
+
+	c.dispatch(&Request{Type: MessageRequest, Header: []FileHeaderItem{{Name: "f.txt"}}})
+	select {
+	case <-c.events.Request:
+	default:
+		t.Error("Request not delivered")
+	}
+
+	c.dispatch(&FilesTransferResponse{Type: MessageFilesTransferResponse, Accepted: true})
+	select {
+	case <-c.events.FilesTransferResponse:
+	default:
+		t.Error("FilesTransferResponse not delivered")
+	}
+
+	c.dispatch(&FileHeader{Type: MessageHeader, Name: "f.txt", Size: 100})
+	select {
+	case <-c.events.FileHeader:
+	default:
+		t.Error("FileHeader not delivered")
+	}
+
+	c.dispatch(&PartitionReceived{Type: MessagePartitionReceived, Offset: 0})
+	select {
+	case <-c.events.PartitionReceived:
+	default:
+		t.Error("PartitionReceived not delivered")
+	}
+
+	c.dispatch(&FileTransferComplete{Type: MessageFileTransferComplete})
+	select {
+	case <-c.events.FileTransferComplete:
+	default:
+		t.Error("FileTransferComplete not delivered")
+	}
+
+	c.dispatch(&MessageTransferComplete{Type: MessageMessageTransferComplete})
+	select {
+	case <-c.events.MessageTransferComplete:
+	default:
+		t.Error("MessageTransferComplete not delivered")
+	}
+
+	c.dispatch(&PeerJoined{Type: MessagePeerJoined, Peer: PeerInfo{ID: "p1"}})
+	select {
+	case <-c.events.PeerJoined:
+	default:
+		t.Error("PeerJoined not delivered")
+	}
+
+	c.dispatch(&Peers{Type: MessagePeers})
+	select {
+	case <-c.events.Peers:
+	default:
+		t.Error("Peers not delivered")
+	}
+
+	c.dispatch(&PeerLeft{Type: MessagePeerLeft, PeerID: "p1"})
+	select {
+	case <-c.events.PeerLeft:
+	default:
+		t.Error("PeerLeft not delivered")
+	}
+
+	c.dispatch(&PairDeviceInitiated{Type: MessagePairDeviceInitiated, PairKey: "123"})
+	select {
+	case <-c.events.PairDeviceInitiated:
+	default:
+		t.Error("PairDeviceInitiated not delivered")
+	}
+
+	c.dispatch(&PairDeviceJoined{Type: MessagePairDeviceJoined, RoomSecret: "s"})
+	select {
+	case <-c.events.PairDeviceJoined:
+	default:
+		t.Error("PairDeviceJoined not delivered")
+	}
+
+	c.dispatch(&PairDeviceCanceled{Type: MessagePairDeviceCanceled, PairKey: "123"})
+	select {
+	case <-c.events.PairDeviceCanceled:
+	default:
+		t.Error("PairDeviceCanceled not delivered")
 	}
 }

@@ -39,7 +39,7 @@ type Connection struct {
 	handler      DataChannelHandler
 	closeHandler DataChannelCloseHandler
 	iceHandler   ICECandidateHandler
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	logger       *slog.Logger
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -79,21 +79,28 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 			return
 		}
 		init := candidate.ToJSON()
-		if c.iceHandler != nil {
-			c.iceHandler(init.Candidate, pointerValue(init.SDPMid), pointerValue(init.SDPMLineIndex))
+		c.mu.RLock()
+		h := c.iceHandler
+		c.mu.RUnlock()
+		if h != nil {
+			h(init.Candidate, pointerValue(init.SDPMid), pointerValue(init.SDPMLineIndex))
 		}
 	})
 
 	pc.OnDataChannel(func(dc *webrtc.DataChannel) {
 		logger.Info("data channel opened", "label", dc.Label())
+		c.mu.Lock()
 		c.dc = dc
+		c.mu.Unlock()
 
 		dc.OnOpen(func() {
 			logger.Info("data channel is open")
 		})
 
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+			c.mu.RLock()
 			h := c.handler
+			c.mu.RUnlock()
 			if h == nil {
 				return
 			}
@@ -106,8 +113,11 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 
 		dc.OnClose(func() {
 			logger.Info("data channel closed")
-			if c.closeHandler != nil {
-				c.closeHandler()
+			c.mu.RLock()
+			h := c.closeHandler
+			c.mu.RUnlock()
+			if h != nil {
+				h()
 			}
 		})
 	})
@@ -117,16 +127,22 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 
 // SetHandler sets the callback for incoming data channel messages.
 func (c *Connection) SetHandler(h DataChannelHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.handler = h
 }
 
 // SetCloseHandler sets the callback for data channel close.
 func (c *Connection) SetCloseHandler(h DataChannelCloseHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.closeHandler = h
 }
 
 // SetICECandidateHandler sets the callback for ICE candidate gathering.
 func (c *Connection) SetICECandidateHandler(h ICECandidateHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.iceHandler = h
 }
 
@@ -197,14 +213,18 @@ func (c *Connection) CreateDataChannel(label string) error {
 		return fmt.Errorf("create data channel: %w", err)
 	}
 
+	c.mu.Lock()
 	c.dc = dc
+	c.mu.Unlock()
 
 	dc.OnOpen(func() {
 		c.logger.Info("data channel opened", "label", label)
 	})
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
+		c.mu.RLock()
 		h := c.handler
+		c.mu.RUnlock()
 		if h == nil {
 			return
 		}
@@ -217,8 +237,11 @@ func (c *Connection) CreateDataChannel(label string) error {
 
 	dc.OnClose(func() {
 		c.logger.Info("data channel closed", "label", label)
-		if c.closeHandler != nil {
-			c.closeHandler()
+		c.mu.RLock()
+		h := c.closeHandler
+		c.mu.RUnlock()
+		if h != nil {
+			h()
 		}
 	})
 
@@ -262,18 +285,23 @@ func (c *Connection) Close() error {
 
 // WaitUntilConnected blocks until the peer connection is connected or context is cancelled.
 func (c *Connection) WaitUntilConnected(ctx context.Context) error {
-	// If already connected, return immediately.
-	if c.pc.ConnectionState() == webrtc.PeerConnectionStateConnected {
-		return nil
-	}
-
 	done := make(chan struct{})
 	var once sync.Once
+
+	// Register the callback BEFORE checking current state to avoid TOCTOU race.
+	// If the state transitions between registering and checking, the callback
+	// will fire and we won't miss it.
 	c.pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateConnected {
 			once.Do(func() { close(done) })
 		}
 	})
+
+	// Now check if already connected. If the transition happened before or
+	// during callback registration, this catches it.
+	if c.pc.ConnectionState() == webrtc.PeerConnectionStateConnected {
+		once.Do(func() { close(done) })
+	}
 
 	select {
 	case <-done:

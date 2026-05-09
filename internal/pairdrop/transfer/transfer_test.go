@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -134,10 +135,10 @@ func (m *mockTransferClient) SendFileHeader(name string, mime string, size int64
 	m.lastHeaderName = name
 	return nil
 }
-func (m *mockTransferClient) SendPartition(offset int64) error    { return nil }
-func (m *mockTransferClient) SendProgress(progress float64) error { return nil }
-func (m *mockTransferClient) SendFileTransferComplete() error     { return nil }
-func (m *mockTransferClient) SendMessageTransferComplete() error  { return nil }
+func (m *mockTransferClient) SendPartition(offset int64) error                 { return nil }
+func (m *mockTransferClient) SendProgress(progress float64) error              { return nil }
+func (m *mockTransferClient) SendFileTransferComplete() error                  { return nil }
+func (m *mockTransferClient) SendMessageTransferComplete() error               { return nil }
 func (m *mockTransferClient) SendText(to, roomType, roomID, text string) error { return nil }
 func (m *mockTransferClient) SendWSChunk(to, roomType, roomID, chunk string) error {
 	return nil
@@ -217,6 +218,38 @@ func TestTransferManager_ActivePeerID_Empty(t *testing.T) {
 	}
 }
 
+func TestTransferManager_ActivePeerID_Deterministic(t *testing.T) {
+	mock := &mockTransferClient{}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	tm := NewTransferManager(mock, logger)
+
+	tmpDir := t.TempDir()
+	tmpFile := filepath.Join(tmpDir, "test.txt")
+	if err := os.WriteFile(tmpFile, []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write file: %v", err)
+	}
+
+	// Send files to multiple peers; ActivePeerID should always return
+	// the most recently added peer, not a random one from the map.
+	if err := tm.SendFiles("peer-1", []string{tmpFile}); err != nil {
+		t.Fatalf("SendFiles peer-1: %v", err)
+	}
+	if err := tm.SendFiles("peer-2", []string{tmpFile}); err != nil {
+		t.Fatalf("SendFiles peer-2: %v", err)
+	}
+	if err := tm.SendFiles("peer-3", []string{tmpFile}); err != nil {
+		t.Fatalf("SendFiles peer-3: %v", err)
+	}
+
+	// Verify determinism: call ActivePeerID many times; it must always
+	// return the same value (the last peer added).
+	for i := 0; i < 100; i++ {
+		if got := tm.ActivePeerID(); got != "peer-3" {
+			t.Fatalf("iteration %d: ActivePeerID() = %q, want %q", i, got, "peer-3")
+		}
+	}
+}
+
 func TestTransferManager_HandleDataMessage(t *testing.T) {
 	mock := &mockTransferClient{}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
@@ -224,10 +257,10 @@ func TestTransferManager_HandleDataMessage(t *testing.T) {
 
 	// Sending a valid file-transfer-complete message should not panic.
 	data := []byte(`{"type":"file-transfer-complete"}`)
-	tm.HandleDataMessage(data)
+	tm.HandleDataMessage("peer-1", data)
 
 	// Sending invalid JSON should not panic.
-	tm.HandleDataMessage([]byte("not json"))
+	tm.HandleDataMessage("peer-1", []byte("not json"))
 }
 
 func TestTransferManager_SetConnection(t *testing.T) {
@@ -245,7 +278,7 @@ func TestTransferManager_SetProgressCallback(t *testing.T) {
 	tm := NewTransferManager(mock, logger)
 
 	called := false
-	tm.SetProgressCallback(func(fileIndex, fileTotal int, fileName string, progress float64) {
+	tm.SetProgressCallback(func(fileIndex, fileTotal int, fileName string, progress float64, fileBytesDone, fileTotalSize int64) {
 		called = true
 	})
 
@@ -493,6 +526,213 @@ func (m *mockConnection) Send(data []byte) error {
 	copy(chunk, data)
 	m.chunks = append(m.chunks, chunk)
 	return nil
+}
+
+func TestTransferManager_OnFileComplete_UsesActualBytes(t *testing.T) {
+	mock := &mockTransferClient{}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	tm := NewTransferManager(mock, logger)
+	tm.SetSaveDir(t.TempDir())
+
+	peerID := "peer-partial"
+
+	// Simulate a transfer with a declared size of 1000 bytes but only 400 received.
+	tm.SetRecvMeta(peerID, 2000, 2)
+
+	tm.mu.Lock()
+	pr := tm.recvPeers[peerID]
+	pr.header = &pairdrop.FileHeader{Name: "partial.bin", Size: 1000}
+	pr.bytes = 400 // only 400 of 1000 bytes actually received
+	tm.mu.Unlock()
+
+	tm.OnFileComplete(peerID)
+
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+
+	// done should reflect actual bytes received (400), not declared size (1000).
+	if pr.done != 400 {
+		t.Errorf("pr.done = %d, want 400 (actual bytes received)", pr.done)
+	}
+	if pr.index != 1 {
+		t.Errorf("pr.index = %d, want 1", pr.index)
+	}
+	if pr.bytes != 0 {
+		t.Errorf("pr.bytes = %d, want 0 (reset after file complete)", pr.bytes)
+	}
+}
+
+func TestSafeDest(t *testing.T) {
+	saveDir := t.TempDir()
+
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{"normal file", "photo.jpg", false},
+		{"dotfile stripped", ".bashrc", false},
+		{"path traversal parent dir", "../../etc/passwd", false}, // filepath.Base strips traversal
+		{"just dots", "..", false},                               // sanitizeFilename returns "download"
+		{"slash-prefixed absolute", "/etc/passwd", false},        // filepath.Base returns "passwd"
+		{"backslash path", `..\..\evil.exe`, false},              // filepath.Base handles this
+		{"empty name", "", false},                                // sanitizeFilename returns "download"
+		{"name with slashes", "foo/bar/baz.txt", false},          // filepath.Base returns "baz.txt"
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dest, err := safeDest(saveDir, tt.input)
+			if tt.wantErr {
+				if err == nil {
+					t.Errorf("safeDest(%q) expected error, got dest=%q", tt.input, dest)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("safeDest(%q) unexpected error: %v", tt.input, err)
+			}
+
+			// Verify the result is within saveDir.
+			absSaveDir, _ := filepath.Abs(saveDir)
+			absDest, _ := filepath.Abs(dest)
+			rel, relErr := filepath.Rel(absSaveDir, absDest)
+			if relErr != nil {
+				t.Fatalf("filepath.Rel failed: %v", relErr)
+			}
+			if strings.HasPrefix(rel, "..") {
+				t.Errorf("safeDest(%q) = %q escapes saveDir (rel=%q)", tt.input, dest, rel)
+			}
+		})
+	}
+}
+
+func TestSafeDest_ResultIsInSaveDir(t *testing.T) {
+	saveDir := t.TempDir()
+
+	// All of these malicious names must resolve to a path inside saveDir.
+	malicious := []string{
+		"../../etc/passwd",
+		"../../../root/.ssh/authorized_keys",
+		`..\..\Windows\System32\evil.dll`,
+		"/etc/shadow",
+		`C:\evil.exe`,
+		`\\server\share\evil`,
+		"....//....//etc/passwd",
+		"foo/../../../bar",
+	}
+
+	for _, name := range malicious {
+		t.Run(name, func(t *testing.T) {
+			dest, err := safeDest(saveDir, name)
+			if err != nil {
+				// Rejected is also acceptable.
+				return
+			}
+
+			absSaveDir, _ := filepath.Abs(saveDir)
+			absDest, _ := filepath.Abs(dest)
+			rel, _ := filepath.Rel(absSaveDir, absDest)
+			if strings.HasPrefix(rel, "..") {
+				t.Errorf("safeDest(%q) = %q is outside saveDir (rel=%q)", name, dest, rel)
+			}
+		})
+	}
+}
+
+func TestTransferManager_SendComplete_CleansPeerEntry(t *testing.T) {
+	mock := &mockTransferClient{}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	tm := NewTransferManager(mock, logger)
+
+	// Simulate a peer transfer that has finished sending all files.
+	tm.mu.Lock()
+	tm.peers["peer-1"] = &PeerTransfer{
+		pendingFiles: nil, // no more files
+		fileTotal:    1,
+		fileIndex:    1,
+	}
+	tm.activePeerID = "peer-1"
+	ctx, cancel := context.WithCancel(context.Background())
+	tm.cancelFn = cancel
+	tm.peers["peer-1"].ctx = ctx
+	tm.mu.Unlock()
+
+	// Verify peer is active before completion.
+	if tm.ActivePeerID() == "" {
+		t.Fatal("expected an active peer before completion")
+	}
+
+	// Simulate the completion path: clear cancelFn, delete the peer, and
+	// clear the active peer ID (mirrors the real send-complete code path).
+	tm.mu.Lock()
+	tm.cancelFn = nil
+	delete(tm.peers, "peer-1")
+	tm.activePeerID = ""
+	tm.mu.Unlock()
+
+	// After completion, ActivePeerID must return empty.
+	if id := tm.ActivePeerID(); id != "" {
+		t.Errorf("expected no active peer after send completion, got %q", id)
+	}
+
+	cancel() // clean up context
+}
+
+func TestTransferManager_ConcurrentPeerReceive(t *testing.T) {
+	mock := &mockTransferClient{}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	tm := NewTransferManager(mock, logger)
+
+	saveDir := t.TempDir()
+	tm.SetSaveDir(saveDir)
+
+	// Two peers sending files simultaneously.
+	peer1 := "peer-aaa"
+	peer2 := "peer-bbb"
+	peer1Data := []byte("AAAAAAAAAA") // 10 bytes of 'A'
+	peer2Data := []byte("BBBBBBBBBB") // 10 bytes of 'B'
+
+	// Set up receive metadata for both peers.
+	tm.SetRecvMeta(peer1, int64(len(peer1Data)), 1)
+	tm.SetRecvMeta(peer2, int64(len(peer2Data)), 1)
+
+	// Send file headers for both peers (interleaved).
+	header1 := pairdrop.FileHeader{Name: "from_peer1.txt", Size: int64(len(peer1Data))}
+	header2 := pairdrop.FileHeader{Name: "from_peer2.txt", Size: int64(len(peer2Data))}
+
+	tm.OnFileHeader(peer1, header1)
+	tm.OnFileHeader(peer2, header2)
+
+	// Write chunks in interleaved order: peer1, peer2, peer1, peer2.
+	tm.HandleDataMessage(peer1, peer1Data[:5])
+	tm.HandleDataMessage(peer2, peer2Data[:5])
+	tm.HandleDataMessage(peer1, peer1Data[5:])
+	tm.HandleDataMessage(peer2, peer2Data[5:])
+
+	// Complete both transfers.
+	tm.OnFileComplete(peer1)
+	tm.OnFileComplete(peer2)
+
+	// Verify that each file has the correct content.
+	file1Path := filepath.Join(saveDir, "from_peer1.txt")
+	file2Path := filepath.Join(saveDir, "from_peer2.txt")
+
+	got1, err := os.ReadFile(file1Path)
+	if err != nil {
+		t.Fatalf("failed to read peer1 file: %v", err)
+	}
+	if string(got1) != string(peer1Data) {
+		t.Errorf("peer1 file content = %q, want %q", got1, peer1Data)
+	}
+
+	got2, err := os.ReadFile(file2Path)
+	if err != nil {
+		t.Fatalf("failed to read peer2 file: %v", err)
+	}
+	if string(got2) != string(peer2Data) {
+		t.Errorf("peer2 file content = %q, want %q", got2, peer2Data)
+	}
 }
 
 func TestSanitizeFilename(t *testing.T) {

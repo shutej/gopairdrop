@@ -272,6 +272,7 @@ type FileHeaderItem struct {
 // Request initiates a file transfer.
 type Request struct {
 	Type             MessageType      `json:"type"`
+	Sender           *PeerInfo        `json:"sender,omitempty"`
 	Header           []FileHeaderItem `json:"header"`
 	TotalSize        int64            `json:"totalSize"`
 	ImagesOnly       bool             `json:"imagesOnly,omitempty"`

@@ -4,8 +4,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -163,22 +165,21 @@ func (ts *transferState) clear() {
 	ts.dir = 0
 }
 
-func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger) {
-	events := client.Events()
-	pm := pairdrop.NewPeerManager(client, logger)
-	defer pm.Close()
-
-	// Track peer names so we can label paired devices and resolve display
-	// names without touching the TUI's peer list (which lives on a different
-	// goroutine).
-	peerNames := make(map[string]pairdrop.PeerName)
-	resolveName := func(peerID string) string {
-		if n, ok := peerNames[peerID]; ok {
-			return n.DisplayName
-		}
-		return "A peer"
+// reconnectBackoff returns the delay before the next reconnection attempt.
+// It uses exponential backoff: 1s, 2s, 4s, 8s, 16s, capped at 30s.
+func reconnectBackoff(attempt int) time.Duration {
+	const (
+		baseDelay = 1 * time.Second
+		maxDelay  = 30 * time.Second
+	)
+	delay := time.Duration(float64(baseDelay) * math.Pow(2, float64(attempt)))
+	if delay > maxDelay {
+		delay = maxDelay
 	}
+	return delay
+}
 
+func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDeviceStore, logger *slog.Logger) {
 	tm := transfer.NewTransferManager(client, logger)
 
 	// Resolve the download directory for received files.
@@ -191,18 +192,35 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 
 	active := &transferState{}
 
-	// Wire PeerManager data channel messages to TransferManager.
-	pm.OnDataReceived = func(peerID string, data []byte) {
-		tm.HandleDataMessage(data)
+	// Track peer names so we can label paired devices and resolve display
+	// names without touching the TUI's peer list (which lives on a different
+	// goroutine).
+	peerNames := make(map[string]pairdrop.PeerName)
+	resolveName := func(peerID string) string {
+		if n, ok := peerNames[peerID]; ok {
+			return n.DisplayName
+		}
+		return "A peer"
 	}
 
+	// Create PeerManager with all callbacks set upfront to avoid data races.
+	// These callbacks are immutable once the PeerManager is constructed.
+	pm := pairdrop.NewPeerManager(client, logger, pairdrop.PeerCallbacks{
+		OnDataReceived: func(peerID string, data []byte) {
+			tm.HandleDataMessage(peerID, data)
+		},
+	})
+	defer pm.Close()
+
 	// Wire progress callback to send TUI messages.
-	tm.SetProgressCallback(func(fileIndex, fileTotal int, fileName string, progress float64) {
+	tm.SetProgressCallback(func(fileIndex, fileTotal int, fileName string, progress float64, fileBytesDone, fileTotalSize int64) {
 		app.Send(tui.TransferProgressMsg{
-			FileIndex: fileIndex,
-			FileTotal: fileTotal,
-			FileName:  fileName,
-			Progress:  progress,
+			FileIndex:      fileIndex,
+			FileTotal:      fileTotal,
+			FileName:       fileName,
+			Progress:       progress,
+			FileBytesDone: fileBytesDone,
+			FileTotalSize:  fileTotalSize,
 		})
 	})
 
@@ -247,7 +265,7 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 		for _, f := range files {
 			totalSize += f.Size
 		}
-		tm.SetRecvMeta(totalSize, len(files))
+		tm.SetRecvMeta(peerID, totalSize, len(files))
 
 		if err := tm.AcceptTransfer(peerID); err != nil {
 			logger.Warn("failed to accept transfer", "error", err)
@@ -289,14 +307,80 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 		}
 	}
 
+	// Run the event loop with automatic reconnection on disconnect.
+	attempt := 0
+	for {
+		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, peerNames, resolveName)
+		if !disconnected {
+			// Intentional close (user quit or client.Close() called).
+			return
+		}
+
+		// Connection lost unexpectedly. Notify TUI and clean up stale state.
+		app.Send(tui.ConnectionStatusMsg{Status: tui.StatusDisconnected})
+		app.AddMessage(tui.RoleError, "Connection lost")
+
+		// Clear stale peer state -- old WebRTC connections are invalid.
+		pm.Close()
+		active.clear()
+		for k := range peerNames {
+			delete(peerNames, k)
+		}
+		app.Send(tui.PeersMsg{Peers: nil})
+
+		// Attempt reconnection with exponential backoff.
+		for {
+			delay := reconnectBackoff(attempt)
+			logger.Info("reconnecting", "attempt", attempt+1, "delay", delay)
+			app.Send(tui.ConnectionStatusMsg{Status: tui.StatusReconnecting})
+
+			time.Sleep(delay)
+
+			// If the client was intentionally closed while we were
+			// sleeping (e.g. user quit the TUI), stop reconnecting.
+			if client.IsClosed() {
+				return
+			}
+
+			if err := client.Reconnect(); err != nil {
+				logger.Warn("reconnect failed", "attempt", attempt+1, "error", err)
+				app.AddMessage(tui.RoleError, "Reconnect failed, retrying...")
+				attempt++
+				continue
+			}
+
+			logger.Info("reconnected successfully", "attempt", attempt+1)
+			attempt = 0
+			break
+		}
+	}
+}
+
+// runEventLoop processes events from the client until the connection is lost
+// or intentionally closed. It returns true if the connection was lost
+// unexpectedly (and reconnection should be attempted), or false if the client
+// was intentionally closed.
+func runEventLoop(
+	app *tui.App,
+	client *pairdrop.Client,
+	store pairdrop.PairedDeviceStore,
+	logger *slog.Logger,
+	pm *pairdrop.PeerManager,
+	tm *transfer.TransferManager,
+	active *transferState,
+	peerNames map[string]pairdrop.PeerName,
+	resolveName func(string) string,
+) (disconnected bool) {
+	events := client.Events()
+
 	// Consume ws-config to get ICE server configuration.
 	select {
 	case cfg := <-events.WSConfig:
 		pm.SetRTCConfig(pairdrop.RTCConfigFromWSConfig(cfg))
 	case <-events.Close:
-		return
+		return !client.IsClosed()
 	case <-events.Error:
-		return
+		return !client.IsClosed()
 	}
 
 	for {
@@ -453,16 +537,11 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 				}
 			}
 
-			// Resolve the requesting peer. In the PairDrop protocol,
-			// transfer requests arrive over the WebSocket relay. We use
-			// the peer with an active WebRTC connection as the sender.
-			peerID := tm.ActivePeerID()
-			if peerID == "" {
-				// Fallback: pick the first connected WebRTC peer.
-				ids := pm.PeerIDs()
-				if len(ids) > 0 {
-					peerID = ids[0]
-				}
+			// Resolve the requesting peer from the sender field that the
+			// PairDrop server attaches when relaying the message.
+			var peerID string
+			if req.Sender != nil {
+				peerID = req.Sender.ID
 			}
 			peerName := resolveName(peerID)
 
@@ -505,12 +584,41 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 			for _, f := range files {
 				totalSize += f.Size
 			}
+			bytesDone := int64(prog.Progress * float64(totalSize))
+
+			// Derive per-file progress from overall bytes done.
+			var fileIdx int
+			var fileBytesDone, fileTotalSize int64
+			var fileName string
+			var cumulative int64
+			for i, f := range files {
+				if cumulative+f.Size > bytesDone {
+					fileIdx = i
+					fileName = f.Name
+					fileBytesDone = bytesDone - cumulative
+					fileTotalSize = f.Size
+					break
+				}
+				cumulative += f.Size
+				// If we've passed all files, clamp to the last one.
+				if i == len(files)-1 {
+					fileIdx = i
+					fileName = f.Name
+					fileBytesDone = f.Size
+					fileTotalSize = f.Size
+				}
+			}
+
 			app.Send(tui.TransferProgressMsg{
-				PeerID:    peerID,
-				FileTotal: len(files),
-				Progress:  prog.Progress,
-				BytesDone: int64(prog.Progress * float64(totalSize)),
-				TotalSize: totalSize,
+				PeerID:         peerID,
+				FileName:       fileName,
+				FileIndex:      fileIdx,
+				FileTotal:      len(files),
+				Progress:       prog.Progress,
+				BytesDone:      bytesDone,
+				TotalSize:      totalSize,
+				FileBytesDone: fileBytesDone,
+				FileTotalSize:  fileTotalSize,
 			})
 
 		case <-events.FileTransferComplete:
@@ -542,10 +650,10 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 			})
 
 		case <-events.Close:
-			return
+			return !client.IsClosed()
 
 		case <-events.Error:
-			return
+			return !client.IsClosed()
 		}
 	}
 }

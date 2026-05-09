@@ -21,14 +21,10 @@ type PeerConn struct {
 	RoomID   string
 }
 
-// PeerManager manages WebRTC connections to discovered peers.
-type PeerManager struct {
-	mu     sync.Mutex
-	peers  map[string]*PeerConn
-	client SignalingClient
-	rtcCfg webrtc.Config
-	logger *slog.Logger
-
+// PeerCallbacks holds callback functions invoked by PeerManager on WebRTC
+// events. All fields must be set before passing to NewPeerManager; they are
+// treated as immutable once the PeerManager is created.
+type PeerCallbacks struct {
 	// OnDataReceived is called when data arrives on a peer's data channel.
 	OnDataReceived func(peerID string, data []byte)
 	// OnPeerConnected is called when a peer's data channel opens.
@@ -37,12 +33,24 @@ type PeerManager struct {
 	OnPeerDisconnected func(peerID string)
 }
 
-// NewPeerManager creates a new PeerManager.
-func NewPeerManager(client SignalingClient, logger *slog.Logger) *PeerManager {
+// PeerManager manages WebRTC connections to discovered peers.
+type PeerManager struct {
+	mu        sync.Mutex
+	peers     map[string]*PeerConn
+	client    SignalingClient
+	rtcCfg    webrtc.Config
+	logger    *slog.Logger
+	callbacks PeerCallbacks // immutable after construction
+}
+
+// NewPeerManager creates a new PeerManager. The provided callbacks are stored
+// immutably — they must not be modified after this call.
+func NewPeerManager(client SignalingClient, logger *slog.Logger, callbacks PeerCallbacks) *PeerManager {
 	return &PeerManager{
-		peers:  make(map[string]*PeerConn),
-		client: client,
-		logger: logger,
+		peers:     make(map[string]*PeerConn),
+		client:    client,
+		logger:    logger,
+		callbacks: callbacks,
 	}
 }
 
@@ -91,6 +99,9 @@ func (pm *PeerManager) ConnectToPeer(peerID, roomType, roomID string) {
 	if err := conn.CreateDataChannel("data-channel"); err != nil {
 		pm.logger.Warn("failed to create data channel", "peer", peerID, "error", err)
 		conn.Close()
+		pm.mu.Lock()
+		delete(pm.peers, peerID)
+		pm.mu.Unlock()
 		return
 	}
 
@@ -98,6 +109,9 @@ func (pm *PeerManager) ConnectToPeer(peerID, roomType, roomID string) {
 	if err != nil {
 		pm.logger.Warn("failed to create offer", "peer", peerID, "error", err)
 		conn.Close()
+		pm.mu.Lock()
+		delete(pm.peers, peerID)
+		pm.mu.Unlock()
 		return
 	}
 
@@ -267,8 +281,8 @@ func (pm *PeerManager) wireConnection(conn *webrtc.Connection, peerID, roomType,
 	})
 
 	conn.SetHandler(func(data []byte) {
-		if pm.OnDataReceived != nil {
-			pm.OnDataReceived(peerID, data)
+		if pm.callbacks.OnDataReceived != nil {
+			pm.callbacks.OnDataReceived(peerID, data)
 		}
 	})
 
@@ -276,8 +290,8 @@ func (pm *PeerManager) wireConnection(conn *webrtc.Connection, peerID, roomType,
 		pm.mu.Lock()
 		delete(pm.peers, peerID)
 		pm.mu.Unlock()
-		if pm.OnPeerDisconnected != nil {
-			pm.OnPeerDisconnected(peerID)
+		if pm.callbacks.OnPeerDisconnected != nil {
+			pm.callbacks.OnPeerDisconnected(peerID)
 		}
 	})
 }

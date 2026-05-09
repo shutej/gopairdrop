@@ -82,6 +82,9 @@ func (tc *TransferComplete) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	// until the form settles or completes.
 	for cmd != nil && tc.form.State != huh.StateCompleted {
 		next := cmd()
+		if next == nil {
+			break
+		}
 		model, cmd = tc.form.Update(next)
 		if f, ok := model.(*huh.Form); ok {
 			tc.form = f

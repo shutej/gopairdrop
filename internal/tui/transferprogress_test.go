@@ -37,18 +37,24 @@ func TestTransferProgress_SetPeerName(t *testing.T) {
 
 func TestTransferProgress_UpdateProgress(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
-	tp.UpdateProgress(1, "b.zip", 2000, 3000)
+	tp.UpdateProgress(1, "b.zip", 5000, 9000, 2000, 3000)
 	if tp.fileIdx != 1 {
 		t.Errorf("expected fileIdx 1, got %d", tp.fileIdx)
 	}
 	if tp.fileName != "b.zip" {
 		t.Errorf("expected fileName b.zip, got %s", tp.fileName)
 	}
-	if tp.bytesTransferred != 2000 {
-		t.Errorf("expected bytesTransferred 2000, got %d", tp.bytesTransferred)
+	if tp.bytesTransferred != 5000 {
+		t.Errorf("expected bytesTransferred 5000, got %d", tp.bytesTransferred)
 	}
-	if tp.totalBytes != 3000 {
-		t.Errorf("expected totalBytes 3000, got %d", tp.totalBytes)
+	if tp.totalBytes != 9000 {
+		t.Errorf("expected totalBytes 9000, got %d", tp.totalBytes)
+	}
+	if tp.fileBytesDone != 2000 {
+		t.Errorf("expected fileBytesDone 2000, got %d", tp.fileBytesDone)
+	}
+	if tp.fileTotalSize != 3000 {
+		t.Errorf("expected fileTotalSize 3000, got %d", tp.fileTotalSize)
 	}
 }
 
@@ -65,7 +71,7 @@ func TestTransferProgress_SetOverallProgress(t *testing.T) {
 
 func TestTransferProgress_SetComplete(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
-	tp.UpdateProgress(0, "a.zip", 500, 1000)
+	tp.UpdateProgress(0, "a.zip", 500, 1000, 500, 1000)
 	tp.SetComplete()
 
 	if tp.status != StatusComplete {
@@ -92,7 +98,7 @@ func TestTransferProgress_Render_Sending(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
 	tp.SetDirection(true)
 	tp.SetPeerName("Alice")
-	tp.UpdateProgress(0, "test.zip", 512*1024, 1024*1024)
+	tp.UpdateProgress(0, "test.zip", 512*1024, 1024*1024, 512*1024, 1024*1024)
 
 	view := tp.Render(80)
 	if !strings.Contains(view, "Sending to") {
@@ -113,7 +119,7 @@ func TestTransferProgress_Render_Receiving(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
 	tp.SetDirection(false)
 	tp.SetPeerName("Bob")
-	tp.UpdateProgress(0, "photo.jpg", 100, 1000)
+	tp.UpdateProgress(0, "photo.jpg", 100, 1000, 100, 1000)
 
 	view := tp.Render(80)
 	if !strings.Contains(view, "Receiving from") {
@@ -128,7 +134,7 @@ func TestTransferProgress_Render_MultiFile(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
 	tp.SetDirection(true)
 	tp.SetPeerName("Bob")
-	tp.UpdateProgress(1, "b.zip", 2000, 3000)
+	tp.UpdateProgress(1, "b.zip", 5000, 9000, 2000, 3000)
 	tp.SetOverallProgress(2, 5)
 
 	view := tp.Render(80)
@@ -148,7 +154,7 @@ func TestTransferProgress_Render_SingleFile(t *testing.T) {
 	tp.SetDirection(true)
 	tp.SetPeerName("Alice")
 	tp.SetOverallProgress(1, 1)
-	tp.UpdateProgress(0, "single.txt", 500, 1000)
+	tp.UpdateProgress(0, "single.txt", 500, 1000, 500, 1000)
 
 	view := tp.Render(80)
 	// Single file should not show "Overall" or "of 1"
@@ -161,7 +167,7 @@ func TestTransferProgress_Render_Complete(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
 	tp.SetDirection(true)
 	tp.SetPeerName("Alice")
-	tp.UpdateProgress(0, "a.zip", 1000, 1000)
+	tp.UpdateProgress(0, "a.zip", 1000, 1000, 1000, 1000)
 	tp.SetComplete()
 
 	view := tp.Render(80)
@@ -174,7 +180,7 @@ func TestTransferProgress_Render_Failed(t *testing.T) {
 	tp := NewTransferProgress(DefaultTheme())
 	tp.SetDirection(false)
 	tp.SetPeerName("Alice")
-	tp.UpdateProgress(0, "a.zip", 500, 1000)
+	tp.UpdateProgress(0, "a.zip", 500, 1000, 500, 1000)
 	tp.SetFailed("timeout")
 
 	view := tp.Render(80)
@@ -198,8 +204,8 @@ func TestTransferProgress_FilePercent(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tp := NewTransferProgress(DefaultTheme())
-			tp.bytesTransferred = tt.bytes
-			tp.totalBytes = tt.total
+			tp.fileBytesDone = tt.bytes
+			tp.fileTotalSize = tt.total
 			got := tp.filePercent()
 			if got != tt.expected {
 				t.Errorf("filePercent() = %f, want %f", got, tt.expected)
@@ -211,19 +217,20 @@ func TestTransferProgress_FilePercent(t *testing.T) {
 func TestTransferProgress_OverallPercent(t *testing.T) {
 	tests := []struct {
 		name     string
-		current  int
-		total    int
+		bytes    int64
+		total    int64
 		expected float64
 	}{
 		{"zero total", 0, 0, 0},
-		{"half", 2, 4, 0.5},
-		{"full", 5, 5, 1.0},
+		{"half", 500, 1000, 0.5},
+		{"full", 1000, 1000, 1.0},
+		{"overflow clamped", 1500, 1000, 1.0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tp := NewTransferProgress(DefaultTheme())
-			tp.overallCurrent = tt.current
-			tp.overallTotal = tt.total
+			tp.bytesTransferred = tt.bytes
+			tp.totalBytes = tt.total
 			got := tp.overallPercent()
 			if got != tt.expected {
 				t.Errorf("overallPercent() = %f, want %f", got, tt.expected)

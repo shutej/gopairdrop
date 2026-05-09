@@ -191,6 +191,8 @@ func TestIntegrationDataExchange(t *testing.T) {
 
 	// Set up handlers.
 	var received []byte
+	var recvMu sync.Mutex
+	receivedCh := make(chan struct{}, 1)
 	dc1.OnOpen(func() {
 		dc1Open.Done()
 	})
@@ -201,24 +203,35 @@ func TestIntegrationDataExchange(t *testing.T) {
 		})
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 			if !msg.IsString {
+				recvMu.Lock()
 				received = msg.Data
+				recvMu.Unlock()
+				select {
+				case receivedCh <- struct{}{}:
+				default:
+				}
 			}
 		})
 	})
 
 	// SDP exchange with ICE candidate relay.
 	var candidates1, candidates2 []webrtc.ICECandidateInit
+	var candMu sync.Mutex
 
 	pc1.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c != nil {
 			init := c.ToJSON()
+			candMu.Lock()
 			candidates1 = append(candidates1, init)
+			candMu.Unlock()
 		}
 	})
 	pc2.OnICECandidate(func(c *webrtc.ICECandidate) {
 		if c != nil {
 			init := c.ToJSON()
+			candMu.Lock()
 			candidates2 = append(candidates2, init)
+			candMu.Unlock()
 		}
 	})
 
@@ -235,7 +248,10 @@ func TestIntegrationDataExchange(t *testing.T) {
 	if err := pc2.SetRemoteDescription(offer); err != nil {
 		t.Fatalf("set remote description: %v", err)
 	}
-	for _, cand := range candidates1 {
+	candMu.Lock()
+	cands1Copy := append([]webrtc.ICECandidateInit(nil), candidates1...)
+	candMu.Unlock()
+	for _, cand := range cands1Copy {
 		_ = pc2.AddICECandidate(cand)
 	}
 
@@ -252,16 +268,23 @@ func TestIntegrationDataExchange(t *testing.T) {
 	if err := pc1.SetRemoteDescription(answer); err != nil {
 		t.Fatalf("set remote description: %v", err)
 	}
-	for _, cand := range candidates2 {
+	candMu.Lock()
+	cands2Copy := append([]webrtc.ICECandidateInit(nil), candidates2...)
+	candMu.Unlock()
+	for _, cand := range cands2Copy {
 		_ = pc1.AddICECandidate(cand)
 	}
 
 	// Exchange any remaining ICE candidates.
 	time.Sleep(500 * time.Millisecond)
-	for _, cand := range candidates2 {
+	candMu.Lock()
+	cands2Copy = append([]webrtc.ICECandidateInit(nil), candidates2...)
+	cands1Copy = append([]webrtc.ICECandidateInit(nil), candidates1...)
+	candMu.Unlock()
+	for _, cand := range cands2Copy {
 		_ = pc1.AddICECandidate(cand)
 	}
-	for _, cand := range candidates1 {
+	for _, cand := range cands1Copy {
 		_ = pc2.AddICECandidate(cand)
 	}
 
@@ -286,21 +309,16 @@ func TestIntegrationDataExchange(t *testing.T) {
 	}
 
 	// Verify received data.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
+	select {
+	case <-receivedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for data")
+	}
 
-	for {
-		select {
-		case <-ctx.Done():
-			t.Fatalf("timed out waiting for data: got %q, want %q", received, payload)
-		default:
-			if len(received) > 0 {
-				if !bytes.Equal(received, payload) {
-					t.Errorf("payload mismatch: got %q, want %q", received, payload)
-				}
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+	recvMu.Lock()
+	got := received
+	recvMu.Unlock()
+	if !bytes.Equal(got, payload) {
+		t.Errorf("payload mismatch: got %q, want %q", got, payload)
 	}
 }

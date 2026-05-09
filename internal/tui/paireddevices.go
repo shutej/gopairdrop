@@ -110,8 +110,9 @@ func (pd *PairedDevices) handleKey(msg tea.KeyPressMsg) Action {
 	case "a":
 		if item, ok := pd.selectedDevice(); ok {
 			newAutoAccept := !item.device.AutoAccept
-			item.device.AutoAccept = newAutoAccept
-			pd.list.SetItem(pd.list.Index(), item)
+			updated := item.device
+			updated.AutoAccept = newAutoAccept
+			pd.list.SetItem(pd.list.Index(), pairedDeviceItem{device: updated})
 			return ActionToggleAutoAccept{
 				RoomSecret: item.device.RoomSecret,
 				Enabled:    newAutoAccept,

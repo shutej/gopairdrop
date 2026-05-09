@@ -12,6 +12,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
+// maxMessageLog is the maximum number of messages retained in the log.
+// Older messages are trimmed when this limit is exceeded.
+const maxMessageLog = 500
+
 // App is the main Bubbletea V2 model.
 type App struct {
 	// Peer list component.
@@ -260,6 +264,13 @@ main_switch:
 		cmd := a.toast.SetMessage("Too many pairing attempts. Try again later.", ToastWarning)
 		return a, tea.Batch(a.msgReader(), cmd)
 
+	// --- Paired device loading ---
+	case PairedDevicesLoadedMsg:
+		if a.pairedDevices != nil {
+			a.pairedDevices.SetDevices(msg.Devices)
+		}
+		return a, nil
+
 	// --- Outgoing actions (from TUI components to protocol layer) ---
 	case SendFilesMsg:
 		if a.OnSendFiles != nil {
@@ -505,7 +516,7 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 	case "p":
 		// Open paired devices list.
 		if a.state == StatePeerList && a.focus == FocusPeerList {
-			a.openPairedDevices()
+			return a, a.openPairedDevices()
 		}
 		return a, nil
 
@@ -675,15 +686,19 @@ func (a *App) openDevicePairing() {
 	}
 }
 
-func (a *App) openPairedDevices() {
-	var devices []PairedDevice
-	if a.OnLoadPairedDevices != nil {
-		devices = a.OnLoadPairedDevices()
-	}
-	pd := NewPairedDevices(a.theme, devices)
+func (a *App) openPairedDevices() tea.Cmd {
+	pd := NewPairedDevices(a.theme, nil)
 	a.pairedDevices = pd
 	a.state = StatePairedDevices
 	a.focus = FocusDialog
+
+	if a.OnLoadPairedDevices == nil {
+		return nil
+	}
+	loadFn := a.OnLoadPairedDevices
+	return func() tea.Msg {
+		return PairedDevicesLoadedMsg{Devices: loadFn()}
+	}
 }
 
 // --- Transfer handlers ---
@@ -700,7 +715,7 @@ func (a *App) handleTransferRequest(msg TransferRequestMsg) (*App, tea.Cmd) {
 
 func (a *App) handleTransferProgressMsg(msg TransferProgressMsg) (*App, tea.Cmd) {
 	if a.transferProgress != nil {
-		a.transferProgress.UpdateProgress(msg.FileIndex, msg.FileName, msg.BytesDone, msg.TotalSize)
+		a.transferProgress.UpdateProgress(msg.FileIndex, msg.FileName, msg.BytesDone, msg.TotalSize, msg.FileBytesDone, msg.FileTotalSize)
 		a.transferProgress.SetOverallProgress(msg.FileIndex, msg.FileTotal)
 	}
 	return a, a.msgReader()
@@ -724,6 +739,9 @@ func (a *App) handleTransferFailed(msg TransferFailedMsg) (*App, tea.Cmd) {
 	if a.transferProgress != nil {
 		a.transferProgress.SetFailed(msg.Error)
 	}
+	a.transferProgress = nil
+	a.state = StatePeerList
+	a.focus = FocusPeerList
 	a.addMessage(RoleError, "Transfer failed: %s", msg.Error)
 	cmd := a.toast.SetMessage("Transfer failed", ToastError)
 	return a, tea.Batch(a.msgReader(), cmd)
@@ -763,7 +781,7 @@ func (a *App) handleTransferRequestAction(action Action) (*App, tea.Cmd) {
 		tp.SetPeerName(peerName)
 		tp.SetOverallProgress(0, len(files))
 		if len(files) > 0 {
-			tp.UpdateProgress(0, files[0].Name, 0, totalSize)
+			tp.UpdateProgress(0, files[0].Name, 0, totalSize, 0, files[0].Size)
 		}
 		a.transferProgress = tp
 		a.state = StateTransferProgress
@@ -1076,6 +1094,9 @@ func (a *App) addMessage(role MessageRole, format string, args ...any) {
 		Time: time.Now().Format("15:04:05"),
 	}
 	a.messageLog = append(a.messageLog, msg)
+	if len(a.messageLog) > maxMessageLog {
+		a.messageLog = a.messageLog[len(a.messageLog)-maxMessageLog:]
+	}
 	a.renderViewport()
 }
 
