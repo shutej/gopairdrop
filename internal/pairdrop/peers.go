@@ -26,7 +26,9 @@ type PeerConn struct {
 // treated as immutable once the PeerManager is created.
 type PeerCallbacks struct {
 	// OnDataReceived is called when data arrives on a peer's data channel.
-	OnDataReceived func(peerID string, data []byte)
+	// isString is true for text-frame (JSON) messages, false for binary
+	// (file chunk) messages, matching the WebRTC SCTP frame type.
+	OnDataReceived func(peerID string, data []byte, isString bool)
 	// OnPeerConnected is called when a peer's data channel opens.
 	OnPeerConnected func(peerID string)
 	// OnPeerDisconnected is called when a peer's connection closes.
@@ -280,9 +282,15 @@ func (pm *PeerManager) wireConnection(conn *webrtc.Connection, peerID, roomType,
 		})
 	})
 
-	conn.SetHandler(func(data []byte) {
+	conn.SetOpenHandler(func() {
+		if pm.callbacks.OnPeerConnected != nil {
+			pm.callbacks.OnPeerConnected(peerID)
+		}
+	})
+
+	conn.SetHandler(func(data []byte, isString bool) {
 		if pm.callbacks.OnDataReceived != nil {
-			pm.callbacks.OnDataReceived(peerID, data)
+			pm.callbacks.OnDataReceived(peerID, data, isString)
 		}
 	})
 

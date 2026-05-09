@@ -153,7 +153,12 @@ func (ts *transferState) set(peerID, peerName string, files []tui.FileInfo, dir 
 func (ts *transferState) get() (string, string, []tui.FileInfo, tui.TransferDirection) {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	return ts.peerID, ts.peerName, ts.files, ts.dir
+	var files []tui.FileInfo
+	if ts.files != nil {
+		files = make([]tui.FileInfo, len(ts.files))
+		copy(files, ts.files)
+	}
+	return ts.peerID, ts.peerName, files, ts.dir
 }
 
 func (ts *transferState) clear() {
@@ -162,7 +167,7 @@ func (ts *transferState) clear() {
 	ts.peerID = ""
 	ts.peerName = ""
 	ts.files = nil
-	ts.dir = 0
+	ts.dir = tui.DirUnknown
 }
 
 // reconnectBackoff returns the delay before the next reconnection attempt.
@@ -194,9 +199,14 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 
 	// Track peer names so we can label paired devices and resolve display
 	// names without touching the TUI's peer list (which lives on a different
-	// goroutine).
+	// goroutine). Access is protected by peerNamesMu because resolveName may
+	// be called from the TUI goroutine (via OnSendFiles) while the bridge
+	// goroutine mutates the map.
+	var peerNamesMu sync.RWMutex
 	peerNames := make(map[string]pairdrop.PeerName)
 	resolveName := func(peerID string) string {
+		peerNamesMu.RLock()
+		defer peerNamesMu.RUnlock()
 		if n, ok := peerNames[peerID]; ok {
 			return n.DisplayName
 		}
@@ -206,21 +216,27 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	// Create PeerManager with all callbacks set upfront to avoid data races.
 	// These callbacks are immutable once the PeerManager is constructed.
 	pm := pairdrop.NewPeerManager(client, logger, pairdrop.PeerCallbacks{
-		OnDataReceived: func(peerID string, data []byte) {
-			tm.HandleDataMessage(peerID, data)
+		OnDataReceived: func(peerID string, data []byte, isString bool) {
+			tm.HandleDataMessage(peerID, data, isString)
 		},
 	})
 	defer pm.Close()
 
 	// Wire progress callback to send TUI messages.
-	tm.SetProgressCallback(func(fileIndex, fileTotal int, fileName string, progress float64, fileBytesDone, fileTotalSize int64) {
+	// This is the single source of truth for progress — it fires from the
+	// TransferManager as bytes are actually sent/received over the data
+	// channel, for both send and receive transfers.
+	tm.SetProgressCallback(func(peerID string, fileIndex, fileTotal int, fileName string, progress float64, bytesDone, totalSize, fileBytesDone, fileTotalSize int64) {
 		app.Send(tui.TransferProgressMsg{
-			FileIndex:      fileIndex,
-			FileTotal:      fileTotal,
-			FileName:       fileName,
-			Progress:       progress,
+			PeerID:        peerID,
+			FileIndex:     fileIndex,
+			FileTotal:     fileTotal,
+			FileName:      fileName,
+			Progress:      progress,
+			BytesDone:     bytesDone,
+			TotalSize:     totalSize,
 			FileBytesDone: fileBytesDone,
-			FileTotalSize:  fileTotalSize,
+			FileTotalSize: fileTotalSize,
 		})
 	})
 
@@ -310,7 +326,7 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	// Run the event loop with automatic reconnection on disconnect.
 	attempt := 0
 	for {
-		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, peerNames, resolveName)
+		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, &peerNamesMu, peerNames, resolveName)
 		if !disconnected {
 			// Intentional close (user quit or client.Close() called).
 			return
@@ -322,10 +338,13 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 
 		// Clear stale peer state -- old WebRTC connections are invalid.
 		pm.Close()
+		tm.Reset()
 		active.clear()
+		peerNamesMu.Lock()
 		for k := range peerNames {
 			delete(peerNames, k)
 		}
+		peerNamesMu.Unlock()
 		app.Send(tui.PeersMsg{Peers: nil})
 
 		// Attempt reconnection with exponential backoff.
@@ -368,6 +387,7 @@ func runEventLoop(
 	pm *pairdrop.PeerManager,
 	tm *transfer.TransferManager,
 	active *transferState,
+	peerNamesMu *sync.RWMutex,
 	peerNames map[string]pairdrop.PeerName,
 	resolveName func(string) string,
 ) (disconnected bool) {
@@ -413,7 +433,9 @@ func runEventLoop(
 			})
 
 		case pj := <-events.PeerJoined:
+			peerNamesMu.Lock()
 			peerNames[pj.Peer.ID] = pj.Peer.Name
+			peerNamesMu.Unlock()
 			app.Send(tui.PeerJoinedMsg{
 				Peer: tui.Peer{
 					ID:           pj.Peer.ID,
@@ -425,12 +447,15 @@ func runEventLoop(
 			})
 
 		case pl := <-events.PeerLeft:
+			peerNamesMu.Lock()
 			delete(peerNames, pl.PeerID)
+			peerNamesMu.Unlock()
 			app.Send(tui.PeerLeftMsg{PeerID: pl.PeerID})
 			pm.RemovePeer(pl.PeerID)
 
 		case ps := <-events.Peers:
 			peers := make([]tui.Peer, len(ps.Peers))
+			peerNamesMu.Lock()
 			for i, p := range ps.Peers {
 				peerNames[p.ID] = p.Name
 				peers[i] = tui.Peer{
@@ -441,6 +466,7 @@ func runEventLoop(
 					RoomType:     ps.RoomType,
 				}
 			}
+			peerNamesMu.Unlock()
 			app.Send(tui.PeersMsg{Peers: peers})
 
 			// We are the caller for peers already in the room.
@@ -485,7 +511,9 @@ func runEventLoop(
 
 			// Persist the newly paired device.
 			if store != nil {
+				peerNamesMu.RLock()
 				name := peerNames[pj.PeerID]
+				peerNamesMu.RUnlock()
 				device := pairdrop.PairedDevice{
 					DisplayName: name.DisplayName,
 					DeviceName:  name.DeviceName,
@@ -578,48 +606,11 @@ func runEventLoop(
 				active.clear()
 			}
 
-		case prog := <-events.Progress:
-			peerID, _, files, _ := active.get()
-			var totalSize int64
-			for _, f := range files {
-				totalSize += f.Size
-			}
-			bytesDone := int64(prog.Progress * float64(totalSize))
-
-			// Derive per-file progress from overall bytes done.
-			var fileIdx int
-			var fileBytesDone, fileTotalSize int64
-			var fileName string
-			var cumulative int64
-			for i, f := range files {
-				if cumulative+f.Size > bytesDone {
-					fileIdx = i
-					fileName = f.Name
-					fileBytesDone = bytesDone - cumulative
-					fileTotalSize = f.Size
-					break
-				}
-				cumulative += f.Size
-				// If we've passed all files, clamp to the last one.
-				if i == len(files)-1 {
-					fileIdx = i
-					fileName = f.Name
-					fileBytesDone = f.Size
-					fileTotalSize = f.Size
-				}
-			}
-
-			app.Send(tui.TransferProgressMsg{
-				PeerID:         peerID,
-				FileName:       fileName,
-				FileIndex:      fileIdx,
-				FileTotal:      len(files),
-				Progress:       prog.Progress,
-				BytesDone:      bytesDone,
-				TotalSize:      totalSize,
-				FileBytesDone: fileBytesDone,
-				FileTotalSize:  fileTotalSize,
-			})
+		case <-events.Progress:
+			// Progress from the remote peer via WebSocket is intentionally
+			// ignored. The single source of truth is the progressCB
+			// callback set on the TransferManager, which reports actual
+			// bytes sent/received over the data channel.
 
 		case <-events.FileTransferComplete:
 			// Per-file completion. Progress component will update on next
@@ -636,6 +627,7 @@ func runEventLoop(
 				Files:     files,
 				SaveDir:   tm.SaveDir(),
 			})
+			tm.ClearRecvPeer(peerID)
 			active.clear()
 
 		// --- Text events ---

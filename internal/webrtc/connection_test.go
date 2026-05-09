@@ -41,14 +41,14 @@ func TestNilHandlerOnMessage(t *testing.T) {
 
 	// After setting a handler, it should work.
 	var called bool
-	conn.SetHandler(func(data []byte) {
+	conn.SetHandler(func(data []byte, isString bool) {
 		called = true
 	})
 	h = conn.handler
 	if h == nil {
 		t.Fatal("handler should not be nil after SetHandler")
 	}
-	h([]byte("test"))
+	h([]byte("test"), false)
 	if !called {
 		t.Error("handler was not called")
 	}

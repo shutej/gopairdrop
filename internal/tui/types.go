@@ -40,7 +40,8 @@ type FileInfo struct {
 type TransferDirection int
 
 const (
-	DirSend TransferDirection = iota
+	DirUnknown TransferDirection = iota
+	DirSend
 	DirRecv
 )
 

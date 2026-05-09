@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
@@ -138,7 +139,10 @@ func (s *StatusLine) HandleKeyPress(msg tea.KeyPressMsg) (StatusLineResult, tea.
 
 	default:
 		if text := msg.String(); utf8.RuneCountInString(text) == 1 {
-			s.editBuffer += text
+			r, _ := utf8.DecodeRuneInString(text)
+			if unicode.IsPrint(r) {
+				s.editBuffer += text
+			}
 		}
 		return StatusLineNoAction, nil
 	}
@@ -224,8 +228,8 @@ func (s *StatusLine) Render(width int) string {
 	// Pad between left and right to fill width.
 	rightRuneLen := utf8.RuneCountInString(rightText)
 	gap := width - leftRuneLen - rightRuneLen
-	if gap < len(sep) {
-		gap = len(sep)
+	if gap < utf8.RuneCountInString(sep) {
+		gap = utf8.RuneCountInString(sep)
 	}
 	line := left + strings.Repeat(" ", gap) + rightText
 

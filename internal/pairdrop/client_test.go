@@ -216,3 +216,43 @@ func TestReconnect_EstablishesNewConnection(t *testing.T) {
 
 	_ = client.Close()
 }
+
+func TestReconnect_WaitsForOldReadLoop(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	client := NewClient(ServerConfig{URL: wsURL}, DefaultEventsFunc(), discardLogger())
+
+	if err := client.Connect(); err != nil {
+		t.Fatalf("Connect() failed: %v", err)
+	}
+
+	// Close the underlying connection to trigger readLoop exit, but do NOT
+	// wait on events.Close — Reconnect must handle this synchronization.
+	_ = client.conn.Close()
+
+	// Reconnect should block until the old readLoop exits, then succeed.
+	if err := client.Reconnect(); err != nil {
+		t.Fatalf("Reconnect() failed: %v", err)
+	}
+
+	if client.IsClosed() {
+		t.Error("client should not be closed after Reconnect()")
+	}
+
+	_ = client.Close()
+}

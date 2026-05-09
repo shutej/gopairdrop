@@ -441,7 +441,7 @@ func TestIntegration_WebRTCDataChannel(t *testing.T) {
 	var receivedData []byte
 	var receivedMu sync.Mutex
 
-	connB.SetHandler(func(data []byte) {
+	connB.SetHandler(func(data []byte, isString bool) {
 		receivedMu.Lock()
 		receivedData = data
 		receivedMu.Unlock()
@@ -454,7 +454,7 @@ func TestIntegration_WebRTCDataChannel(t *testing.T) {
 		t.Fatalf("create data channel: %v", err)
 	}
 
-	connA.SetHandler(func(data []byte) {
+	connA.SetHandler(func(data []byte, isString bool) {
 		// A is the sender, ignore incoming.
 	})
 	connA.SetCloseHandler(func() {
@@ -669,7 +669,7 @@ func TestIntegration_FileTransfer(t *testing.T) {
 	var receivedData []byte
 	var receivedMu sync.Mutex
 
-	connB.SetHandler(func(data []byte) {
+	connB.SetHandler(func(data []byte, isString bool) {
 		receivedMu.Lock()
 		receivedData = append(receivedData, data...)
 		receivedMu.Unlock()
@@ -682,7 +682,7 @@ func TestIntegration_FileTransfer(t *testing.T) {
 		t.Fatalf("create data channel: %v", err)
 	}
 
-	connA.SetHandler(func(data []byte) {
+	connA.SetHandler(func(data []byte, isString bool) {
 		// A is the sender.
 	})
 	connA.SetCloseHandler(func() {

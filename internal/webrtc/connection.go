@@ -24,7 +24,14 @@ type Config struct {
 }
 
 // DataChannelHandler is called when data arrives on a channel.
-type DataChannelHandler func(data []byte)
+// isString is true when the message was sent as a text frame (JSON control
+// messages), false for binary frames (file chunks). This mirrors the
+// WebRTC SCTP text-vs-binary distinction that the reference PairDrop
+// JavaScript client relies on via typeof.
+type DataChannelHandler func(data []byte, isString bool)
+
+// DataChannelOpenHandler is called when a data channel opens.
+type DataChannelOpenHandler func()
 
 // DataChannelCloseHandler is called when a channel closes.
 type DataChannelCloseHandler func()
@@ -37,6 +44,7 @@ type Connection struct {
 	pc           *webrtc.PeerConnection
 	dc           *webrtc.DataChannel
 	handler      DataChannelHandler
+	openHandler  DataChannelOpenHandler
 	closeHandler DataChannelCloseHandler
 	iceHandler   ICECandidateHandler
 	mu           sync.RWMutex
@@ -95,6 +103,12 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 
 		dc.OnOpen(func() {
 			logger.Info("data channel is open")
+			c.mu.RLock()
+			h := c.openHandler
+			c.mu.RUnlock()
+			if h != nil {
+				h()
+			}
 		})
 
 		dc.OnMessage(func(msg webrtc.DataChannelMessage) {
@@ -105,9 +119,9 @@ func NewConnection(cfg Config, logger *slog.Logger) *Connection {
 				return
 			}
 			if msg.IsString {
-				h([]byte(msg.Data))
+				h([]byte(msg.Data), true)
 			} else {
-				h(msg.Data)
+				h(msg.Data, false)
 			}
 		})
 
@@ -130,6 +144,13 @@ func (c *Connection) SetHandler(h DataChannelHandler) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.handler = h
+}
+
+// SetOpenHandler sets the callback for data channel open.
+func (c *Connection) SetOpenHandler(h DataChannelOpenHandler) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.openHandler = h
 }
 
 // SetCloseHandler sets the callback for data channel close.
@@ -219,6 +240,12 @@ func (c *Connection) CreateDataChannel(label string) error {
 
 	dc.OnOpen(func() {
 		c.logger.Info("data channel opened", "label", label)
+		c.mu.RLock()
+		h := c.openHandler
+		c.mu.RUnlock()
+		if h != nil {
+			h()
+		}
 	})
 
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
@@ -229,9 +256,9 @@ func (c *Connection) CreateDataChannel(label string) error {
 			return
 		}
 		if msg.IsString {
-			h([]byte(msg.Data))
+			h([]byte(msg.Data), true)
 		} else {
-			h(msg.Data)
+			h(msg.Data, false)
 		}
 	})
 

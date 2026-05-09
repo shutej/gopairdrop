@@ -492,6 +492,63 @@ func TestStatusLine_HandleKeyPress_TypeMultiByteRune(t *testing.T) {
 	}
 }
 
+func TestStatusLine_HandleKeyPress_RejectsControlCharacters(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+	}{
+		{"null byte", "\x00"},
+		{"bell", "\x07"},
+		{"tab", "\t"},
+		{"newline", "\n"},
+		{"carriage return", "\r"},
+		{"escape", "\x1b"},
+		{"delete", "\x7f"},
+		{"zero-width space", "\u200b"},
+		{"zero-width joiner", "\u200d"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewStatusLine()
+			s.SetEditMode(true)
+
+			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
+
+			if s.editBuffer != "" {
+				t.Errorf("expected empty editBuffer for %s input, got %q", tt.name, s.editBuffer)
+			}
+		})
+	}
+}
+
+func TestStatusLine_HandleKeyPress_AcceptsPrintableCharacters(t *testing.T) {
+	tests := []struct {
+		name string
+		text string
+		want string
+	}{
+		{"ascii letter", "a", "a"},
+		{"digit", "5", "5"},
+		{"punctuation", "!", "!"},
+		{"CJK char", "你", "你"},
+		{"emoji", "😀", "😀"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewStatusLine()
+			s.SetEditMode(true)
+
+			s.HandleKeyPress(tea.KeyPressMsg{Code: -1, Text: tt.text})
+
+			if s.editBuffer != tt.want {
+				t.Errorf("expected editBuffer %q, got %q", tt.want, s.editBuffer)
+			}
+		})
+	}
+}
+
 func TestStatusLine_Render_TruncatesMultiByteNames(t *testing.T) {
 	tests := []struct {
 		name        string

@@ -160,14 +160,18 @@ func TestPeerManager_CallbacksImmutable(t *testing.T) {
 	// Verify that callbacks set at construction time are readable from
 	// concurrent goroutines without a data race. Run with -race to detect
 	// violations.
-	var dataCalls, disconnCalls sync.WaitGroup
+	var dataCalls, connCalls, disconnCalls sync.WaitGroup
 	dataCalls.Add(10)
+	connCalls.Add(10)
 	disconnCalls.Add(10)
 
 	mock := &mockSignalingClient{}
 	pm := NewPeerManager(mock, quietLogger(), PeerCallbacks{
-		OnDataReceived: func(peerID string, data []byte) {
+		OnDataReceived: func(peerID string, data []byte, isString bool) {
 			dataCalls.Done()
+		},
+		OnPeerConnected: func(peerID string) {
+			connCalls.Done()
 		},
 		OnPeerDisconnected: func(peerID string) {
 			disconnCalls.Done()
@@ -180,7 +184,12 @@ func TestPeerManager_CallbacksImmutable(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		go func() {
 			if pm.callbacks.OnDataReceived != nil {
-				pm.callbacks.OnDataReceived("peer-x", []byte("hello"))
+				pm.callbacks.OnDataReceived("peer-x", []byte("hello"), false)
+			}
+		}()
+		go func() {
+			if pm.callbacks.OnPeerConnected != nil {
+				pm.callbacks.OnPeerConnected("peer-x")
 			}
 		}()
 		go func() {
@@ -191,6 +200,7 @@ func TestPeerManager_CallbacksImmutable(t *testing.T) {
 	}
 
 	dataCalls.Wait()
+	connCalls.Wait()
 	disconnCalls.Wait()
 }
 

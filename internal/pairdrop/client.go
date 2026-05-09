@@ -122,6 +122,7 @@ type TransferClient interface {
 	SendFilesTransferResponse(accepted bool, reason string) error
 	SendFileHeader(name string, mime string, size int64) error
 	SendPartition(offset int64) error
+	SendPartitionReceived(offset int64) error
 	SendProgress(progress float64) error
 	SendFileTransferComplete() error
 	SendMessageTransferComplete() error
@@ -141,6 +142,7 @@ type Client struct {
 	cancel   context.CancelFunc
 	mu       sync.Mutex
 	closed   bool
+	loopWg   sync.WaitGroup // tracks the readLoop goroutine
 }
 
 // NewClient creates a new PairDrop client.
@@ -183,6 +185,7 @@ func (c *Client) Connect() error {
 	c.conn = conn
 	c.logger.Info("connected to PairDrop server", "url", serverURL.String())
 
+	c.loopWg.Add(1)
 	go c.readLoop()
 
 	return nil
@@ -220,14 +223,19 @@ func (c *Client) Close() error {
 
 // Reconnect resets the client's internal state and establishes a new WebSocket
 // connection to the PairDrop server. It creates fresh event channels so that
-// callers must call Events() again after a successful reconnect. The old
-// readLoop goroutine must have already exited (i.e. the previous events.Close
-// channel was closed) before calling this method.
+// callers must call Events() again after a successful reconnect. It waits for
+// the old readLoop goroutine to exit before proceeding.
 func (c *Client) Reconnect() error {
+	// Cancel the old context to signal readLoop to stop, then wait for it
+	// to finish outside the lock to avoid holding the mutex while blocking.
 	c.mu.Lock()
-	// Reset closed flag and create a fresh context.
-	c.closed = false
 	c.cancel()
+	c.mu.Unlock()
+
+	c.loopWg.Wait()
+
+	c.mu.Lock()
+	c.closed = false
 	c.ctx, c.cancel = context.WithCancel(context.Background())
 	// Create fresh event channels so that the old (closed) Close channel
 	// doesn't immediately terminate the new event loop.
@@ -400,6 +408,14 @@ func (c *Client) SendPartition(offset int64) error {
 	})
 }
 
+// SendPartitionReceived acknowledges a partition boundary.
+func (c *Client) SendPartitionReceived(offset int64) error {
+	return c.Send(PartitionReceived{
+		Type:   MessagePartitionReceived,
+		Offset: offset,
+	})
+}
+
 // SendProgress reports transfer progress.
 func (c *Client) SendProgress(progress float64) error {
 	return c.Send(Progress{
@@ -455,6 +471,7 @@ func (c *Client) Events() ClientEvents {
 }
 
 func (c *Client) readLoop() {
+	defer c.loopWg.Done()
 	defer close(c.events.Close)
 
 	for {
@@ -577,10 +594,14 @@ func (c *Client) dispatch(msg any) {
 		dispatchCritical(c, c.events.PairDeviceJoined, *m, string(MessagePairDeviceJoined))
 	case *PairDeviceCanceled:
 		dispatchCritical(c, c.events.PairDeviceCanceled, *m, string(MessagePairDeviceCanceled))
+	case *WSConfig:
+		dispatchCritical(c, c.events.WSConfig, *m, string(MessageWSConfig))
+	case *SecretRoomDeleted:
+		dispatchCritical(c, c.events.SecretRoomDeleted, *m, string(MessageSecretRoomDeleted))
+	case *RoomSecretRegenerated:
+		dispatchCritical(c, c.events.RoomSecretRegenerated, *m, string(MessageRoomSecretRegenerated))
 
 	// --- Non-critical: room management notifications ---
-	case *WSConfig:
-		dispatchNonCritical(c, c.events.WSConfig, *m, string(MessageWSConfig))
 	case *PublicRoomCreated:
 		dispatchNonCritical(c, c.events.PublicRoomCreated, *m, string(MessagePublicRoomCreated))
 	case *PublicRoomLeft:
@@ -591,10 +612,6 @@ func (c *Client) dispatch(msg any) {
 		dispatchNonCritical(c, c.events.PairDeviceJoinKeyInvalid, *m, string(MessagePairDeviceJoinKeyInvalid))
 	case *JoinKeyRateLimit:
 		dispatchNonCritical(c, c.events.JoinKeyRateLimit, *m, string(MessageJoinKeyRateLimit))
-	case *SecretRoomDeleted:
-		dispatchNonCritical(c, c.events.SecretRoomDeleted, *m, string(MessageSecretRoomDeleted))
-	case *RoomSecretRegenerated:
-		dispatchNonCritical(c, c.events.RoomSecretRegenerated, *m, string(MessageRoomSecretRegenerated))
 
 	// --- Non-critical: progress & cosmetic updates ---
 	case *Progress:
