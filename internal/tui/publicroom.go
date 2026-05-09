@@ -230,7 +230,7 @@ func (pr *PublicRoom) viewInRoom() string {
 	}
 
 	// Room code as large spaced characters
-	codeLine := strings.Join(strings.Split(pr.roomCode, ""), "   ")
+	codeLine := strings.Join(strings.Split(strings.ToUpper(pr.roomCode), ""), "   ")
 	sb.WriteString(pr.center(codeLine, contentWidth))
 	sb.WriteString("\n\n")
 
