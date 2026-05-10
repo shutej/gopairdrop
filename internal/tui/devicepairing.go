@@ -302,29 +302,45 @@ func (dp *DevicePairing) view() string {
 	return dp.theme.boxStyle(boxWidth).Render(sb.String())
 }
 
+// center renders text centered within the given width.
+func (dp *DevicePairing) center(text string, width int) string {
+	return lipgloss.NewStyle().
+		Width(width).
+		Align(lipgloss.Center).
+		Render(text)
+}
+
 func (dp *DevicePairing) viewInitiate(contentWidth int) string {
 	var sb strings.Builder
 
 	// Show QR + code.
 	if dp.pairKey != "" {
 		if dp.qrString != "" {
-			sb.WriteString(dp.qrString + "\n")
+			qrLines := strings.Split(strings.TrimRight(dp.qrString, "\n"), "\n")
+			for _, line := range qrLines {
+				sb.WriteString(dp.center(line, contentWidth))
+				sb.WriteString("\n")
+			}
+			sb.WriteString("\n")
 		}
 
 		// Pair key as spaced digits.
 		codeLine := strings.Join(strings.Split(dp.pairKey, ""), " ")
-		sb.WriteString(fmt.Sprintf("Your pairing code: %s\n\n", codeLine))
-		sb.WriteString("Enter this code on the other device\n")
-		sb.WriteString("or scan the QR code.\n")
+		sb.WriteString(dp.center(fmt.Sprintf("Your pairing code: %s", codeLine), contentWidth))
+		sb.WriteString("\n\n")
+		sb.WriteString(dp.center("Enter this code on the other device\nor scan the QR code.", contentWidth))
+		sb.WriteString("\n")
 
 		if dp.waiting {
-			sb.WriteString("\nWaiting for other device...\n")
+			sb.WriteString("\n")
+			sb.WriteString(dp.center("Waiting for other device...", contentWidth))
+			sb.WriteString("\n")
 		}
 	}
 
 	// Error
 	if dp.error != "" {
-		sb.WriteString("\n" + dp.theme.ErrorStyle.Render(dp.error) + "\n")
+		sb.WriteString("\n" + dp.center(dp.theme.ErrorStyle.Render(dp.error), contentWidth) + "\n")
 	}
 
 	sb.WriteString("\n")

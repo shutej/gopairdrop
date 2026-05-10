@@ -1151,49 +1151,49 @@ func (a *App) View() tea.View {
 		content = a.viewPeerList()
 	case StatePairing:
 		if a.devicePairing != nil {
-			content = a.viewStatusLine() + "\n" + a.devicePairing.Render(a.width, a.height)
+			content = DrawCenter(a.devicePairing.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StateFilePicker:
 		if a.filePicker != nil {
-			content = a.viewStatusLine() + "\n" + a.filePicker.Render(a.width, a.height)
+			content = DrawCenter(a.filePicker.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StateTransferRequest:
 		if a.transferRequest != nil {
-			content = a.viewStatusLine() + "\n" + a.transferRequest.Render(a.width, a.height)
+			content = DrawCenter(a.transferRequest.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StateTransferProgress:
 		if a.transferProgress != nil {
-			content = a.viewStatusLine() + "\n" + a.transferProgress.Render(a.width)
+			content = DrawCenter(a.transferProgress.Render(a.width), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StateTransferComplete:
 		if a.transferComplete != nil {
-			content = a.viewStatusLine() + "\n" + a.transferComplete.Render(a.width, a.height)
+			content = DrawCenter(a.transferComplete.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StateTextSend:
 		if a.textSend != nil {
-			content = a.viewStatusLine() + "\n" + a.textSend.Render(a.width, a.height)
+			content = DrawCenter(a.textSend.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StateTextReceive:
 		if a.textReceive != nil {
-			content = a.viewStatusLine() + "\n" + a.textReceive.Render(a.width, a.height)
+			content = DrawCenter(a.textReceive.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
 	case StatePairedDevices:
 		if a.pairedDevices != nil {
-			content = a.viewStatusLine() + "\n" + a.pairedDevices.Render(a.width, a.height)
+			content = DrawCenter(a.pairedDevices.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = a.viewPeerList()
 		}
