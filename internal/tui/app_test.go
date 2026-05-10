@@ -1341,8 +1341,8 @@ func TestApp_HandleKey_P_IgnoredWhenFocusNotPeerList(t *testing.T) {
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'p'})
 
-	if a.pairedDevices != nil {
-		t.Error("expected pairedDevices to be nil when focus is not on peer list")
+	if a.devicePairing != nil {
+		t.Error("expected devicePairing to be nil when focus is not on peer list")
 	}
 }
 

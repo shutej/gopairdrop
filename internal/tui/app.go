@@ -543,9 +543,9 @@ func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 		return a, nil
 
 	case "p":
-		// Open paired devices list.
+		// Open device pairing dialog (QR code).
 		if a.state == StatePeerList && a.focus == FocusPeerList {
-			return a, a.openPairedDevices()
+			a.openDevicePairing()
 		}
 		return a, nil
 
