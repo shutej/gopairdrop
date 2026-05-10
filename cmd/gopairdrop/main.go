@@ -548,6 +548,12 @@ func runEventLoop(
 ) (disconnected bool) {
 	events := client.Events()
 
+	// pendingPairSecrets tracks room secrets from PairDeviceJoined events
+	// whose device hasn't been persisted yet. When a PeerJoined event
+	// arrives for a secret room matching one of these, the device is
+	// persisted with the peer's actual name.
+	pendingPairSecrets := make(map[string]bool)
+
 	// Consume ws-config to get ICE server configuration.
 	select {
 	case cfg := <-events.WSConfig:
@@ -622,6 +628,23 @@ func runEventLoop(
 				},
 			})
 
+			// If this peer joined a secret room we just paired with,
+			// persist the device now that we have their actual name.
+			if pj.RoomType == "secret" && pendingPairSecrets[pj.RoomID] {
+				delete(pendingPairSecrets, pj.RoomID)
+				if store != nil {
+					device := pairdrop.PairedDevice{
+						DisplayName: pj.Peer.Name.DisplayName,
+						DeviceName:  pj.Peer.Name.DeviceName,
+						RoomSecret:  pj.RoomID,
+					}
+					if err := store.Add(device); err != nil {
+						logger.Warn("failed to persist paired device", "error", err)
+					}
+					app.Send(tui.HasPairedDevicesMsg{Has: true})
+				}
+			}
+
 		case pl := <-events.PeerLeft:
 			if pl.Disconnect {
 				peerNamesMu.Lock()
@@ -663,6 +686,24 @@ func runEventLoop(
 				}
 			}
 
+			// If this is a secret room matching a pending pairing,
+			// persist the device using the first peer's name.
+			if ps.RoomType == "secret" && pendingPairSecrets[ps.RoomID] && len(ps.Peers) > 0 {
+				delete(pendingPairSecrets, ps.RoomID)
+				if store != nil {
+					p := ps.Peers[0]
+					device := pairdrop.PairedDevice{
+						DisplayName: p.Name.DisplayName,
+						DeviceName:  p.Name.DeviceName,
+						RoomSecret:  ps.RoomID,
+					}
+					if err := store.Add(device); err != nil {
+						logger.Warn("failed to persist paired device", "error", err)
+					}
+					app.Send(tui.HasPairedDevicesMsg{Has: true})
+				}
+			}
+
 		case sig := <-events.Signal:
 			pm.HandleSignal(sig)
 
@@ -695,20 +736,10 @@ func runEventLoop(
 				PeerID:     pj.PeerID,
 			})
 
-			// Persist the newly paired device.
+			// Defer persistence until the peer joins the secret room
+			// with their actual name (see PeerJoined/Peers handlers).
 			if store != nil {
-				peerNamesMu.RLock()
-				name := peerNames[pj.PeerID]
-				peerNamesMu.RUnlock()
-				device := pairdrop.PairedDevice{
-					DisplayName: name.DisplayName,
-					DeviceName:  name.DeviceName,
-					RoomSecret:  pj.RoomSecret,
-				}
-				if err := store.Add(device); err != nil {
-					logger.Warn("failed to persist paired device", "error", err)
-				}
-				app.Send(tui.HasPairedDevicesMsg{Has: true})
+				pendingPairSecrets[pj.RoomSecret] = true
 			}
 
 		case <-events.PairDeviceCanceled:
