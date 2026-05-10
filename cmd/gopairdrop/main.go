@@ -56,6 +56,13 @@ func main() {
 	app.PairingURLFunc = pairdrop.DefaultServer.PairingURL
 	app.RoomURLFunc = pairdrop.DefaultServer.RoomURL
 
+	// Set initial paired device state before the TUI starts.
+	if store != nil {
+		if secrets, err := store.Secrets(); err == nil {
+			app.SetHasPairedDevices(len(secrets) > 0)
+		}
+	}
+
 	wireAppCallbacks(app, client, store, logger)
 
 	if err := client.Connect(); err != nil {

@@ -285,6 +285,7 @@ main_switch:
 		if a.pairedDevices != nil {
 			a.pairedDevices.SetDevices(msg.Devices)
 		}
+		a.statusLine.SetHasPairedDevices(len(msg.Devices) > 0)
 		return a, nil
 
 	case HasPairedDevicesMsg:
@@ -1057,6 +1058,11 @@ func (a *App) RemovePeerFromRoom(id, roomType string) {
 func (a *App) SetConnectionStatus(status ConnectionStatus) {
 	a.connectionStatus = status
 	a.statusLine.SetConnectionState(status)
+}
+
+// SetHasPairedDevices updates whether the user has paired devices.
+func (a *App) SetHasPairedDevices(has bool) {
+	a.statusLine.SetHasPairedDevices(has)
 }
 
 // SetPublicRoomMode sets the public room mode via the overlay stack.
