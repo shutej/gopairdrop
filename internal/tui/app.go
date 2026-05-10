@@ -149,7 +149,17 @@ main_switch:
 		a.height = msg.Height
 		a.ready = true
 		a.viewport.SetWidth(msg.Width)
-		a.viewport.SetHeight(msg.Height - 4)
+		statusHeight := lipgloss.Height(a.statusLine.Render(msg.Width))
+		footerHeight := lipgloss.Height(a.helpFooter.View(a.state, a.overlay.HasDialogs()))
+		toastHeight := 0
+		if a.toast != nil && a.toast.text != "" {
+			toastHeight = lipgloss.Height(a.toast.Render(msg.Width))
+		}
+		vpHeight := msg.Height - statusHeight - footerHeight - toastHeight
+		if vpHeight < 1 {
+			vpHeight = 1
+		}
+		a.viewport.SetHeight(vpHeight)
 		a.helpFooter.SetWidth(msg.Width)
 		// Forward window size to overlay dialogs.
 		if a.overlay.HasDialogs() {
@@ -620,14 +630,9 @@ func (a *App) handleMouse(msg tea.MouseClickMsg) (*App, tea.Cmd) {
 
 // handleMousePeerList handles mouse clicks in the peer list state.
 func (a *App) handleMousePeerList(msg tea.MouseClickMsg) (*App, tea.Cmd) {
-	// Peer list is rendered inside viewPeerList which has:
-	// Row 0: identity line (display name + device name)
-	// Row 1: discovery status line
-	// Row 2: box top border (╭─...─╮)
-	// Row 3: title "Discovered Peers" (inside box, after top border + padding)
-	// Row 4: blank line
-	// Row 5+: peer entries
-	const peerStartRow = 5
+	// Compute the starting row of peer entries dynamically from the
+	// rendered layout rather than assuming a fixed offset.
+	peerStartRow := lipgloss.Height(a.viewStatusLine()) + a.peerList.PeerStartOffset()
 	a.peerList.HandleMouseClick(msg.Y - peerStartRow)
 
 	return a, nil
@@ -1218,20 +1223,31 @@ func (a *App) viewStatusLine() string {
 }
 
 func (a *App) viewPeerList() string {
-	return a.viewStatusLine() + "\n" + a.peerList.Render(44)
+	boxWidth := a.theme.clampDialogWidth(DialogContentWidth, a.width)
+	return a.viewStatusLine() + "\n" + a.peerList.Render(boxWidth)
 }
 
 // --- Helper functions ---
 
 func truncate(s string, max int) string {
-	runes := []rune(s)
-	if len(runes) <= max {
+	if lipgloss.Width(s) <= max {
 		return s
 	}
 	if max < 4 {
-		return string(runes[:max])
+		runes := []rune(s)
+		if len(runes) > max {
+			return string(runes[:max])
+		}
+		return s
 	}
-	return string(runes[:max-3]) + "..."
+	runes := []rune(s)
+	for i := len(runes); i > 0; i-- {
+		truncated := string(runes[:i])
+		if lipgloss.Width(truncated+"...") <= max {
+			return truncated + "..."
+		}
+	}
+	return "..."
 }
 
 func sizeSuffix(bytes int64) string {

@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"strings"
-
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 )
@@ -169,44 +167,11 @@ func (o *Overlay) Render(width, height int) string {
 }
 
 // DrawCenter centers a rendered string horizontally and vertically within
-// the given dimensions.
+// the given dimensions using lipgloss.Place.
 func DrawCenter(content string, width, height int) string {
-	lines := strings.Split(content, "\n")
-	contentHeight := len(lines)
-
-	// Vertical centering: add top padding.
-	topPad := 0
-	if height > contentHeight {
-		topPad = (height - contentHeight) / 2
-	}
-
-	// Horizontal centering: find max line width and pad each line.
-	maxLineWidth := 0
-	for _, line := range lines {
-		w := lipgloss.Width(line)
-		if w > maxLineWidth {
-			maxLineWidth = w
-		}
-	}
-
-	leftPad := 0
-	if width > maxLineWidth {
-		leftPad = (width - maxLineWidth) / 2
-	}
-
-	var sb strings.Builder
-	padding := strings.Repeat(" ", leftPad)
-
-	for i := 0; i < topPad; i++ {
-		sb.WriteString("\n")
-	}
-	for i, line := range lines {
-		if i > 0 {
-			sb.WriteString("\n")
-		}
-		sb.WriteString(padding)
-		sb.WriteString(line)
-	}
-
-	return sb.String()
+	return lipgloss.Place(
+		width, height,
+		lipgloss.Center, lipgloss.Center,
+		content,
+	)
 }

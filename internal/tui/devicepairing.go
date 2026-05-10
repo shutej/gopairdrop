@@ -291,13 +291,15 @@ func (dp *DevicePairing) view() string {
 
 	sb.WriteString(lipgloss.NewStyle().Bold(true).Render("Pair Device") + "\n\n")
 
+	boxWidth := dp.theme.clampDialogWidth(DialogContentWidthMedium, dp.width)
+	contentWidth := dp.theme.boxContentWidth(boxWidth)
 	if dp.mode == PairModeInitiate {
-		sb.WriteString(dp.viewInitiate(DialogContentWidthMedium))
+		sb.WriteString(dp.viewInitiate(contentWidth))
 	} else {
 		sb.WriteString(dp.viewJoin())
 	}
 
-	return dp.theme.boxStyle(DialogContentWidthMedium).Render(sb.String())
+	return dp.theme.boxStyle(boxWidth).Render(sb.String())
 }
 
 func (dp *DevicePairing) viewInitiate(contentWidth int) string {

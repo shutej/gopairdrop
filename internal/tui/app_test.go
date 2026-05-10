@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 func TestApp_HandleKey_UpInPeerList(t *testing.T) {
@@ -311,18 +312,19 @@ func TestTruncate(t *testing.T) {
 		t.Error("should not truncate short strings")
 	}
 	result := truncate("this is a very long filename", 10)
-	if utf8.RuneCountInString(result) != 10 {
-		t.Errorf("expected rune length 10, got %d: %s", utf8.RuneCountInString(result), result)
+	if lipgloss.Width(result) > 10 {
+		t.Errorf("expected visual width <= 10, got %d: %s", lipgloss.Width(result), result)
 	}
-	if result[len(result)-3:] != "..." {
+	if !strings.HasSuffix(result, "...") {
 		t.Errorf("expected trailing ..., got %s", result)
 	}
 
-	// Multi-byte UTF-8: truncation must not split characters.
-	multibyte := "日本語のファイル名テスト" // 12 runes, each 3 bytes
+	// Multi-byte UTF-8: truncation must not split characters and must
+	// respect visual width (CJK characters are 2 cells wide).
+	multibyte := "日本語のファイル名テスト" // 12 runes, each 2 cells wide
 	got := truncate(multibyte, 8)
-	if utf8.RuneCountInString(got) != 8 {
-		t.Errorf("expected rune length 8, got %d: %s", utf8.RuneCountInString(got), got)
+	if lipgloss.Width(got) > 8 {
+		t.Errorf("expected visual width <= 8, got %d: %s", lipgloss.Width(got), got)
 	}
 	if !utf8.ValidString(got) {
 		t.Errorf("truncated multi-byte string is not valid UTF-8: %q", got)

@@ -98,6 +98,19 @@ func (t Theme) boxContentWidth(width int) int {
 	return width - t.boxStyle(width).GetHorizontalFrameSize()
 }
 
+// clampDialogWidth caps a desired dialog width to the available terminal
+// width, leaving a small margin so the dialog never overflows the screen.
+func (t Theme) clampDialogWidth(desired, available int) int {
+	const margin = 4
+	if available <= margin {
+		return desired
+	}
+	if desired > available-margin {
+		return available - margin
+	}
+	return desired
+}
+
 // roleColor returns the theme color for a message role.
 func (t Theme) roleColor(role MessageRole) color.Color {
 	switch role {

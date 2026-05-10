@@ -70,5 +70,11 @@ func (t *Toast) Render(width int) string {
 		Width(width).
 		Padding(0, 1)
 
-	return style.Render(t.text)
+	usableWidth := width - style.GetHorizontalFrameSize()
+	if usableWidth < 1 {
+		usableWidth = 1
+	}
+	displayText := truncate(t.text, usableWidth)
+
+	return style.Render(displayText)
 }

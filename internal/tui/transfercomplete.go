@@ -24,6 +24,8 @@ type TransferComplete struct {
 	choice    string
 	direction TransferDirection
 	saveDir   string
+	width     int
+	height    int
 }
 
 // NewTransferComplete creates a new TransferComplete dialog.
@@ -109,7 +111,10 @@ func (tc *TransferComplete) Update(msg tea.Msg) (*TransferComplete, tea.Cmd) {
 
 // Render implements Dialog.
 func (tc *TransferComplete) Render(width, height int) string {
-	return tc.theme.boxStyle(DialogContentWidth).Render(tc.view())
+	tc.width = width
+	tc.height = height
+	boxWidth := tc.theme.clampDialogWidth(DialogContentWidth, width)
+	return tc.theme.boxStyle(boxWidth).Render(tc.view())
 }
 
 // view returns the raw form content without box styling.

@@ -19,6 +19,8 @@ type TextSend struct {
 	form     *huh.Form
 	text     string
 	confirm  bool
+	width    int
+	height   int
 }
 
 // NewTextSend creates a new TextSend component.
@@ -100,10 +102,13 @@ func (ts *TextSend) Update(msg tea.Msg) (*TextSend, tea.Cmd) {
 
 // Render implements Dialog.
 func (ts *TextSend) Render(width, height int) string {
+	ts.width = width
+	ts.height = height
 	return ts.view()
 }
 
 // view renders the TextSend dialog content.
 func (ts *TextSend) view() string {
-	return ts.theme.boxStyle(DialogContentWidthWide).Render(ts.form.View())
+	boxWidth := ts.theme.clampDialogWidth(DialogContentWidthWide, ts.width)
+	return ts.theme.boxStyle(boxWidth).Render(ts.form.View())
 }

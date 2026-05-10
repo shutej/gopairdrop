@@ -196,11 +196,18 @@ func (s *StatusLine) Render(width int) string {
 	if width > 0 && width < maxNameLen {
 		maxNameLen = width
 	}
-	if runes := []rune(identity); len(runes) > maxNameLen {
+	if lipgloss.Width(identity) > maxNameLen {
 		if maxNameLen < 4 {
 			maxNameLen = 4
 		}
-		identity = string(runes[:maxNameLen-3]) + "..."
+		runes := []rune(identity)
+		for i := len(runes); i > 0; i-- {
+			truncated := string(runes[:i])
+			if lipgloss.Width(truncated+"...") <= maxNameLen {
+				identity = truncated + "..."
+				break
+			}
+		}
 	}
 
 	line1 := identity

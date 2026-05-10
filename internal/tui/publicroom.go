@@ -209,14 +209,14 @@ func (pr *PublicRoom) center(text string, width int) string {
 	return lipgloss.NewStyle().
 		Width(width).
 		Align(lipgloss.Center).
-		MaxWidth(width).
 		Render(text)
 }
 
 // viewInRoom renders when we're in a room (QR + code visible).
 func (pr *PublicRoom) viewInRoom() string {
 	var sb strings.Builder
-	contentWidth := pr.theme.boxContentWidth(DialogContentWidthWide)
+	boxWidth := pr.theme.clampDialogWidth(DialogContentWidthWide, pr.width)
+	contentWidth := pr.theme.boxContentWidth(boxWidth)
 
 	// QR code section (centered)
 	if pr.qrString != "" {
@@ -259,7 +259,8 @@ func (pr *PublicRoom) viewInRoom() string {
 // viewJoinMode renders when user is typing a room code (no QR).
 func (pr *PublicRoom) viewJoinMode() string {
 	var sb strings.Builder
-	contentWidth := pr.theme.boxContentWidth(DialogContentWidthWide)
+	boxWidth := pr.theme.clampDialogWidth(DialogContentWidthWide, pr.width)
+	contentWidth := pr.theme.boxContentWidth(boxWidth)
 
 	// Input boxes in a single horizontal row
 	sb.WriteString(pr.center(pr.renderInputBoxes(), contentWidth))
@@ -422,5 +423,6 @@ func (pr *PublicRoom) resolveAction() Action {
 func (pr *PublicRoom) Render(width, height int) string {
 	pr.width = width
 	pr.height = height
-	return pr.theme.boxStyle(DialogContentWidthWide).Render(pr.View())
+	boxWidth := pr.theme.clampDialogWidth(DialogContentWidthWide, width)
+	return pr.theme.boxStyle(boxWidth).Render(pr.View())
 }

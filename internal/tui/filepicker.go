@@ -99,14 +99,19 @@ func (fp *FilePicker) Update(msg tea.Msg) (*FilePicker, tea.Cmd) {
 
 // pickerHeight calculates visible lines for the inner filepicker.
 func (fp *FilePicker) pickerHeight() int {
-	// Reserve space for: box borders (2) + header (title + selected + dir + blank = 4) + padding.
-	reserved := 10
+	// Count header lines inside the box content.
+	headerLines := 4 // title + current dir + blank line + minimum bottom gap
 	if len(fp.selected) > 0 {
-		reserved++ // selected count line
+		headerLines++ // selected count line
 	}
+	if fp.errMsg != "" {
+		headerLines++ // error line
+	}
+	// Box borders add 2 lines.
+	reserved := headerLines + 2
 	h := fp.height - reserved
-	if h < 5 {
-		h = 5
+	if h < 3 {
+		h = 3
 	}
 	return h
 }
@@ -171,7 +176,8 @@ func (fp *FilePicker) Render(width, height int) string {
 
 // view renders the FilePicker content.
 func (fp *FilePicker) view() string {
-	innerWidth := fp.theme.boxContentWidth(DialogContentWidthXWide)
+	boxWidth := fp.theme.clampDialogWidth(DialogContentWidthXWide, fp.width)
+	innerWidth := fp.theme.boxContentWidth(boxWidth)
 
 	selectedStyle := lipgloss.NewStyle().Foreground(fp.theme.Success)
 
@@ -207,5 +213,5 @@ func (fp *FilePicker) view() string {
 	fp.picker.SetHeight(fp.pickerHeight())
 	sb.WriteString(fp.picker.View())
 
-	return fp.theme.boxStyle(DialogContentWidthXWide).Render(sb.String())
+	return fp.theme.boxStyle(boxWidth).Render(sb.String())
 }

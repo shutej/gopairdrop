@@ -144,5 +144,6 @@ func (tr *TransferRequest) Render(width, height int) string {
 
 // view renders the TransferRequest dialog content.
 func (tr *TransferRequest) view() string {
-	return tr.theme.boxStyle(DialogContentWidth).Render(tr.form.View())
+	boxWidth := tr.theme.clampDialogWidth(DialogContentWidth, tr.width)
+	return tr.theme.boxStyle(boxWidth).Render(tr.form.View())
 }

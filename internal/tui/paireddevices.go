@@ -133,21 +133,23 @@ func (pd *PairedDevices) handleKey(msg tea.KeyPressMsg) Action {
 
 // Render renders the PairedDevices list.
 func (pd *PairedDevices) Render(width, height int) string {
+	boxWidth := pd.theme.clampDialogWidth(DialogContentWidthMedium, width)
+	contentWidth := pd.theme.boxContentWidth(boxWidth)
 	if len(pd.list.Items()) == 0 {
-		return pd.renderEmpty()
+		return pd.renderEmpty(boxWidth)
 	}
 
 	// Title (1 line) + gap (1 line) from list component chrome.
 	listHeight := len(pd.list.Items()) + 2
-	pd.list.SetSize(DialogContentWidthMedium, listHeight)
+	pd.list.SetSize(contentWidth, listHeight)
 
-	return pd.theme.boxStyle(DialogContentWidthMedium).Render(pd.list.View())
+	return pd.theme.boxStyle(boxWidth).Render(pd.list.View())
 }
 
-func (pd *PairedDevices) renderEmpty() string {
+func (pd *PairedDevices) renderEmpty(boxWidth int) string {
 	title := lipgloss.NewStyle().Bold(true).Render("Paired Devices")
 	body := title + "\n\nNo paired devices.\nPress 'p' to pair a new device."
-	return pd.theme.boxStyle(DialogContentWidthMedium).Render(body)
+	return pd.theme.boxStyle(boxWidth).Render(body)
 }
 
 // selectedDevice returns the currently selected device item, if any.

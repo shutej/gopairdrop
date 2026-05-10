@@ -108,7 +108,8 @@ func (t *TransferProgress) SetFailed(err string) {
 
 // Render renders the transfer progress view at the given width.
 func (t *TransferProgress) Render(width int) string {
-	contentWidth := t.theme.boxContentWidth(DialogContentWidth)
+	boxWidth := t.theme.clampDialogWidth(DialogContentWidth, width)
+	contentWidth := t.theme.boxContentWidth(boxWidth)
 	t.progress.SetWidth(contentWidth)
 	t.overallProgress.SetWidth(contentWidth)
 
@@ -159,7 +160,7 @@ func (t *TransferProgress) Render(width int) string {
 		sb.WriteString("\n" + t.theme.ErrorStyle.Render(fmt.Sprintf("✗ %s", t.errMsg)))
 	}
 
-	return t.theme.boxStyle(DialogContentWidth).Render(sb.String())
+	return t.theme.boxStyle(boxWidth).Render(sb.String())
 }
 
 // filePercent returns the current file progress as 0.0-1.0.

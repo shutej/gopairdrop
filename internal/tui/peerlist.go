@@ -231,6 +231,12 @@ func (p *PeerList) ResolveName(peerID string) string {
 	return "A peer"
 }
 
+// PeerStartOffset returns the number of lines inside the rendered peer list
+// box before the first peer entry (top border + title + blank line).
+func (p *PeerList) PeerStartOffset() int {
+	return 3 // border top, title, blank
+}
+
 // HandleMouseClick handles a mouse click at the given row relative to the
 // start of the peer entries (row 0 = first peer). Returns true if a peer
 // was selected.

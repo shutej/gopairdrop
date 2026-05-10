@@ -96,8 +96,15 @@ func (tr *TextReceive) HandleMsg(msg tea.Msg) (Action, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		tr.width = msg.Width
 		tr.height = msg.Height
-		tr.viewport.SetWidth(min(msg.Width-8, 42))
-		tr.viewport.SetHeight(min(msg.Height-10, 8))
+		boxWidth := tr.theme.clampDialogWidth(DialogContentWidth, msg.Width)
+		contentWidth := tr.theme.boxContentWidth(boxWidth)
+		tr.viewport.SetWidth(contentWidth)
+		chromeLines := 6 // title + gaps + form
+		vpHeight := msg.Height - chromeLines
+		if vpHeight < 3 {
+			vpHeight = 3
+		}
+		tr.viewport.SetHeight(vpHeight)
 		return nil, nil
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -168,8 +175,15 @@ func (tr *TextReceive) Update(msg tea.Msg) (*TextReceive, tea.Cmd) {
 func (tr *TextReceive) Render(width, height int) string {
 	tr.width = width
 	tr.height = height
-	tr.viewport.SetWidth(min(width-8, 42))
-	tr.viewport.SetHeight(min(height-10, 8))
+	boxWidth := tr.theme.clampDialogWidth(DialogContentWidth, width)
+	contentWidth := tr.theme.boxContentWidth(boxWidth)
+	tr.viewport.SetWidth(contentWidth)
+	chromeLines := 6 // title + gaps + form
+	vpHeight := height - chromeLines
+	if vpHeight < 3 {
+		vpHeight = 3
+	}
+	tr.viewport.SetHeight(vpHeight)
 	return tr.view()
 }
 
@@ -186,5 +200,6 @@ func (tr *TextReceive) view() string {
 	// Action select via huh form.
 	sb.WriteString(tr.form.View())
 
-	return tr.theme.boxStyle(DialogContentWidth).Render(sb.String())
+	boxWidth := tr.theme.clampDialogWidth(DialogContentWidth, tr.width)
+	return tr.theme.boxStyle(boxWidth).Render(sb.String())
 }
