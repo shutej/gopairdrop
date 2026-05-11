@@ -1175,58 +1175,72 @@ func (a *App) View() tea.View {
 		return tea.NewView("Initializing...")
 	}
 
+	// Compute footer and toast first so we can reserve space for them.
+	footer := a.helpFooter.View(a.state, a.overlay.HasDialogs())
+	toastView := a.toast.Render(a.width)
+
+	// Reserve vertical space for footer, toast, and their newline separators.
+	reservedHeight := lipgloss.Height(footer) + 1 // +1 for newline before footer
+	if toastView != "" {
+		reservedHeight += lipgloss.Height(toastView) + 1 // +1 for newline before toast
+	}
+	contentHeight := a.height - reservedHeight
+	if contentHeight < 1 {
+		contentHeight = 1
+	}
+
 	var content string
 
 	switch a.state {
 	case StatePeerList:
-		content = DrawCenter(a.viewPeerList(), a.width, a.height)
+		content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 	case StatePairing:
 		if a.devicePairing != nil {
-			content = DrawCenter(a.devicePairing.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.devicePairing.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateFilePicker:
 		if a.filePicker != nil {
-			content = DrawCenter(a.filePicker.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.filePicker.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateTransferRequest:
 		if a.transferRequest != nil {
-			content = DrawCenter(a.transferRequest.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.transferRequest.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateTransferProgress:
 		if a.transferProgress != nil {
-			content = DrawCenter(a.transferProgress.Render(a.width), a.width, a.height)
+			content = DrawCenter(a.transferProgress.Render(a.width), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateTransferComplete:
 		if a.transferComplete != nil {
-			content = DrawCenter(a.transferComplete.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.transferComplete.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateTextSend:
 		if a.textSend != nil {
-			content = DrawCenter(a.textSend.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.textSend.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateTextReceive:
 		if a.textReceive != nil {
-			content = DrawCenter(a.textReceive.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.textReceive.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StatePairedDevices:
 		if a.pairedDevices != nil {
-			content = DrawCenter(a.pairedDevices.Render(a.width, a.height), a.width, a.height)
+			content = DrawCenter(a.pairedDevices.Render(a.width, contentHeight), a.width, contentHeight)
 		} else {
-			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+			content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 		}
 	case StateRename:
 		if a.renameDialog != nil {
@@ -1235,15 +1249,11 @@ func (a *App) View() tea.View {
 			content = a.viewPeerList()
 		}
 	default:
-		content = DrawCenter(a.viewPeerList(), a.width, a.height)
+		content = DrawCenter(a.viewPeerList(), a.width, contentHeight)
 	}
 
-	// Render help footer.
-	footer := a.helpFooter.View(a.state, a.overlay.HasDialogs())
+	// Assemble full content with footer at bottom.
 	fullContent := content + "\n" + footer
-
-	// Toast status bar.
-	toastView := a.toast.Render(a.width)
 	if toastView != "" {
 		fullContent += "\n" + toastView
 	}
