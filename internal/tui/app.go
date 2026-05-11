@@ -58,6 +58,7 @@ type App struct {
 	textReceive           *TextReceive
 	devicePairing         *DevicePairing
 	pairedDevices         *PairedDevices
+	renameDialog          *RenameDialog
 
 	// Infrastructure.
 	theme      Theme
@@ -177,6 +178,9 @@ main_switch:
 		}
 		if a.devicePairing != nil {
 			a.devicePairing, _ = a.devicePairing.Update(msg)
+		}
+		if a.renameDialog != nil {
+			a.renameDialog, _ = a.renameDialog.Update(msg)
 		}
 		return a, nil
 
@@ -368,6 +372,15 @@ main_switch:
 				a.devicePairing, cmd = a.devicePairing.Update(msg)
 				return a, cmd
 			}
+		case StateRename:
+			if a.renameDialog != nil {
+				action, cmd := a.renameDialog.HandleMsg(msg)
+				if action != nil {
+					app, actionCmd := a.handleRenameAction(action)
+					return app, tea.Batch(cmd, actionCmd)
+				}
+				return a, cmd
+			}
 		}
 	}
 
@@ -451,6 +464,16 @@ func (a *App) handleKeyByState(msg tea.KeyPressMsg) (*App, tea.Cmd) {
 			}
 			return a, nil
 		}
+
+	case StateRename:
+		if a.renameDialog != nil {
+			action, cmd := a.renameDialog.HandleMsg(msg)
+			if action != nil {
+				app, actionCmd := a.handleRenameAction(action)
+				return app, tea.Batch(cmd, actionCmd)
+			}
+			return a, cmd
+		}
 	}
 
 	return a.handleKey(msg)
@@ -494,35 +517,15 @@ func (a *App) msgReader() tea.Cmd {
 }
 
 func (a *App) handleKey(msg tea.KeyPressMsg) (*App, tea.Cmd) {
-	// Display name edit mode takes priority.
-	if a.statusLine.EditMode() {
-		result, cmd := a.statusLine.HandleKeyPress(msg)
-		switch result {
-		case StatusLineNameSubmitted:
-			name := a.statusLine.SubmittedName()
-			if name == "" {
-				a.addMessage(RoleError, "Display name cannot be empty")
-			} else {
-				a.statusLine.SetDisplayName(name)
-				a.selfDisplayName = name
-				if a.OnChangeDisplayName != nil {
-					a.OnChangeDisplayName(name)
-				}
-			}
-		case StatusLineEditCanceled:
-			// Nothing to do -- edit mode already exited.
-		}
-		return a, cmd
-	}
-
 	switch msg.String() {
 	case "ctrl+c", "q":
 		return a, func() tea.Msg { return tea.Quit() }
 
 	case "n":
-		// Enter display name edit mode.
-		if !a.statusLine.EditMode() {
-			a.statusLine.SetEditMode(true)
+		// Open rename dialog.
+		if a.state == StatePeerList && a.focus == FocusPeerList {
+			cmd := a.openRename()
+			return a, cmd
 		}
 		return a, nil
 
@@ -692,6 +695,14 @@ func (a *App) openDevicePairing() {
 	if a.OnPairInitiate != nil {
 		a.OnPairInitiate()
 	}
+}
+
+func (a *App) openRename() tea.Cmd {
+	rd := NewRenameDialog(a.theme)
+	a.renameDialog = rd
+	a.state = StateRename
+	a.focus = FocusDialog
+	return rd.Init()
 }
 
 func (a *App) openPairedDevices() tea.Cmd {
@@ -871,6 +882,26 @@ func (a *App) handleDevicePairingAction(action Action) (*App, tea.Cmd) {
 		if a.OnPairJoin != nil {
 			a.OnPairJoin(msg.Key)
 		}
+	}
+	return a, nil
+}
+
+// handleRenameAction dispatches actions returned by RenameDialog.HandleMsg.
+func (a *App) handleRenameAction(action Action) (*App, tea.Cmd) {
+	switch msg := action.(type) {
+	case ActionSetDisplayName:
+		a.statusLine.SetDisplayName(msg.Name)
+		a.selfDisplayName = msg.Name
+		if a.OnChangeDisplayName != nil {
+			a.OnChangeDisplayName(msg.Name)
+		}
+		a.renameDialog = nil
+		a.state = StatePeerList
+		a.focus = FocusPeerList
+	case ActionClose:
+		a.renameDialog = nil
+		a.state = StatePeerList
+		a.focus = FocusPeerList
 	}
 	return a, nil
 }
@@ -1196,6 +1227,12 @@ func (a *App) View() tea.View {
 			content = DrawCenter(a.pairedDevices.Render(a.width, a.height), a.width, a.height)
 		} else {
 			content = DrawCenter(a.viewPeerList(), a.width, a.height)
+		}
+	case StateRename:
+		if a.renameDialog != nil {
+			content = DrawCenter(a.renameDialog.Render(a.width, a.height), a.width, a.height)
+		} else {
+			content = a.viewPeerList()
 		}
 	default:
 		content = DrawCenter(a.viewPeerList(), a.width, a.height)

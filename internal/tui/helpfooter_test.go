@@ -13,7 +13,7 @@ func TestHelpFooter_PeerListBindings(t *testing.T) {
 	h.SetWidth(120)
 
 	view := h.View(StatePeerList, false)
-	for _, expected := range []string{"Navigate", "Send file", "Text", "Pair", "Room", "Rename", "Quit"} {
+	for _, expected := range []string{"Navigate", "Send file", "Send Text", "Pair Device", "Join Room", "Rename", "Quit"} {
 		if !strings.Contains(view, expected) {
 			t.Errorf("expected %q in peer list footer, got %q", expected, view)
 		}
@@ -54,7 +54,7 @@ func TestHelpFooter_AllStatesProduceOutput(t *testing.T) {
 		StatePeerList, StateFilePicker, StateTransferRequest,
 		StateTransferProgress, StateTransferComplete,
 		StateTextSend, StateTextReceive,
-		StatePairing, StatePairedDevices,
+		StatePairing, StatePairedDevices, StateRename,
 	}
 
 	for _, s := range states {
@@ -96,6 +96,7 @@ func TestKeyMapForState_ReturnsCorrectType(t *testing.T) {
 		{"TextReceive", StateTextReceive, false, "TextReceiveKeys"},
 		{"Pairing", StatePairing, false, "PairingKeys"},
 		{"PairedDevices", StatePairedDevices, false, "PairedDevicesKeys"},
+		{"Rename", StateRename, false, "RenameKeys"},
 		{"PopoverOverride", StatePeerList, true, "PopoverKeys"},
 		{"DefaultFallback", State(99), false, "DefaultKeys"},
 	}
@@ -123,6 +124,8 @@ func TestKeyMapForState_ReturnsCorrectType(t *testing.T) {
 				gotType = "PairingKeys"
 			case PairedDevicesKeys:
 				gotType = "PairedDevicesKeys"
+			case RenameKeys:
+				gotType = "RenameKeys"
 			case PopoverKeys:
 				gotType = "PopoverKeys"
 			case DefaultKeys:
@@ -148,7 +151,7 @@ func TestKeyMapBindingDescriptions(t *testing.T) {
 		{
 			"PeerList",
 			peerListKeys,
-			[]string{"Navigate", "Send file", "Text", "Pair", "Room", "Rename", "Quit"},
+			[]string{"Navigate", "Send file", "Send Text", "Pair Device", "Join Room", "Rename", "Quit"},
 		},
 		{
 			"FilePicker",
@@ -189,6 +192,11 @@ func TestKeyMapBindingDescriptions(t *testing.T) {
 			"PairedDevices",
 			pairedDevicesKeys,
 			[]string{"Navigate", "Auto-accept", "Unpair", "Close"},
+		},
+		{
+			"Rename",
+			renameKeys,
+			[]string{"Rename", "Cancel"},
 		},
 		{
 			"Popover",

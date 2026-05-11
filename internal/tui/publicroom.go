@@ -195,6 +195,8 @@ func (pr *PublicRoom) generateQR() {
 func (pr *PublicRoom) View() string {
 	var sb strings.Builder
 
+	sb.WriteString(lipgloss.NewStyle().Bold(true).Render("Join Room") + "\n\n")
+
 	if pr.inRoom {
 		sb.WriteString(pr.viewInRoom())
 	} else {

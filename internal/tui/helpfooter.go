@@ -99,6 +99,19 @@ func (k TextReceiveKeys) FullHelp() [][]key.Binding {
 	return [][]key.Binding{k.ShortHelp()}
 }
 
+// RenameKeys defines key bindings for the rename state.
+type RenameKeys struct {
+	Submit, Cancel key.Binding
+}
+
+func (k RenameKeys) ShortHelp() []key.Binding {
+	return []key.Binding{k.Submit, k.Cancel}
+}
+
+func (k RenameKeys) FullHelp() [][]key.Binding {
+	return [][]key.Binding{k.ShortHelp()}
+}
+
 // PairingKeys defines key bindings for the device pairing state.
 type PairingKeys struct {
 	Tab, Enter, Cancel key.Binding
@@ -157,9 +170,9 @@ var (
 	peerListKeys = PeerListKeys{
 		Navigate: key.NewBinding(key.WithKeys("up", "down"), key.WithHelp("↑↓", "Navigate")),
 		Enter:    key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Send file")),
-		Text:     key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "Text")),
-		Pair:     key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "Pair")),
-		Room:     key.NewBinding(key.WithKeys("j"), key.WithHelp("j", "Room")),
+		Text:     key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "Send Text")),
+		Pair:     key.NewBinding(key.WithKeys("p"), key.WithHelp("p", "Pair Device")),
+		Room:     key.NewBinding(key.WithKeys("j"), key.WithHelp("j", "Join Room")),
 		Name:     key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "Rename")),
 		Quit:     key.NewBinding(key.WithKeys("q"), key.WithHelp("q", "Quit")),
 	}
@@ -196,6 +209,11 @@ var (
 	textReceiveKeys = TextReceiveKeys{
 		Copy:  key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "Copy")),
 		Close: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Close")),
+	}
+
+	renameKeys = RenameKeys{
+		Submit: key.NewBinding(key.WithKeys("enter"), key.WithHelp("Enter", "Rename")),
+		Cancel: key.NewBinding(key.WithKeys("esc"), key.WithHelp("Esc", "Cancel")),
 	}
 
 	pairingKeys = PairingKeys{
@@ -248,6 +266,8 @@ func keyMapForState(state State, popoverVisible bool) help.KeyMap {
 		return pairingKeys
 	case StatePairedDevices:
 		return pairedDevicesKeys
+	case StateRename:
+		return renameKeys
 	default:
 		return defaultKeys
 	}

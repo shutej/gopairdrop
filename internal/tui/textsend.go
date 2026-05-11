@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // TextSendDialogID is the unique identifier for TextSend dialogs.
@@ -34,7 +35,6 @@ func NewTextSend(theme Theme, peerID, peerName string) *TextSend {
 	ts.form = huh.NewForm(
 		huh.NewGroup(
 			huh.NewText().
-				Title(fmt.Sprintf("Send text to %s", peerName)).
 				Value(&ts.text).
 				CharLimit(10000).
 				Lines(6).
@@ -110,5 +110,7 @@ func (ts *TextSend) Render(width, height int) string {
 // view renders the TextSend dialog content.
 func (ts *TextSend) view() string {
 	boxWidth := ts.theme.clampDialogWidth(DialogContentWidthWide, ts.width)
-	return ts.theme.boxStyle(boxWidth).Render(ts.form.View())
+	title := lipgloss.NewStyle().Bold(true).Render(fmt.Sprintf("Send Text to %s", ts.peerName))
+	content := title + "\n\n" + ts.form.View()
+	return ts.theme.boxStyle(boxWidth).Render(content)
 }

@@ -529,79 +529,45 @@ func TestViewStatusLine_EditMode(t *testing.T) {
 
 // === Display Name Validation Tests (Task 8.2) ===
 
-func TestHandleDisplayNameEnter_Valid(t *testing.T) {
+func TestHandleRename_Valid(t *testing.T) {
 	a := NewApp()
 	a.statusLine.SetDisplayName("OldName")
-	a.statusLine.SetEditMode(true)
-	// Type "NewName" into the edit buffer via HandleKeyPress.
-	for _, ch := range "NewName" {
-		a.statusLine.HandleKeyPress(tea.KeyPressMsg{Code: ch})
+
+	// Open rename dialog via handleKey.
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
+	if a.state != StateRename {
+		t.Fatalf("expected StateRename, got %d", a.state)
 	}
 
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	// Simulate a successful rename via action handler.
+	a, _ = a.handleRenameAction(ActionSetDisplayName{Name: "NewName"})
 
 	if a.statusLine.displayName != "NewName" {
 		t.Errorf("expected 'NewName', got %q", a.statusLine.displayName)
 	}
-	if a.statusLine.editMode {
-		t.Error("expected edit mode to be false after confirm")
+	if a.state != StatePeerList {
+		t.Errorf("expected StatePeerList after rename, got %d", a.state)
 	}
 }
 
-func TestHandleDisplayNameEnter_Empty(t *testing.T) {
+func TestHandleRename_Close(t *testing.T) {
 	a := NewApp()
 	a.statusLine.SetDisplayName("OldName")
-	a.statusLine.SetEditMode(true)
-	// Don't type anything, just press enter.
 
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
-
-	if a.statusLine.displayName != "OldName" {
-		t.Errorf("expected no change, got %q", a.statusLine.displayName)
-	}
-	if a.statusLine.editMode {
-		t.Error("expected edit mode to be false after empty rejection")
-	}
-	if len(a.messageLog) != 1 || a.messageLog[0].Role != RoleError {
-		t.Error("expected error message for empty name")
-	}
-}
-
-func TestHandleDisplayNameEnter_WhitespaceOnly(t *testing.T) {
-	a := NewApp()
-	a.statusLine.SetDisplayName("OldName")
-	a.statusLine.SetEditMode(true)
-	// Type spaces into the edit buffer.
-	for _, ch := range "   " {
-		a.statusLine.HandleKeyPress(tea.KeyPressMsg{Code: ch})
+	// Open rename dialog.
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
+	if a.state != StateRename {
+		t.Fatalf("expected StateRename, got %d", a.state)
 	}
 
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	// Cancel rename via action handler.
+	a, _ = a.handleRenameAction(ActionClose{})
 
 	if a.statusLine.displayName != "OldName" {
-		t.Errorf("expected no change for whitespace, got %q", a.statusLine.displayName)
+		t.Errorf("expected no change after close, got %q", a.statusLine.displayName)
 	}
-}
-
-func TestHandleDisplayNameEsc(t *testing.T) {
-	a := NewApp()
-	a.statusLine.SetDisplayName("OldName")
-	a.statusLine.SetEditMode(true)
-	// Type "NewName" into the edit buffer.
-	for _, ch := range "NewName" {
-		a.statusLine.HandleKeyPress(tea.KeyPressMsg{Code: ch})
-	}
-
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
-
-	if a.statusLine.displayName != "OldName" {
-		t.Errorf("expected no change after escape, got %q", a.statusLine.displayName)
-	}
-	if a.statusLine.EditBuffer() != "" {
-		t.Error("expected edit buffer cleared after escape")
-	}
-	if a.statusLine.editMode {
-		t.Error("expected edit mode to be false after escape")
+	if a.state != StatePeerList {
+		t.Errorf("expected StatePeerList after close, got %d", a.state)
 	}
 }
 
@@ -846,30 +812,23 @@ func TestIntegration_DisplayNameEdit(t *testing.T) {
 		t.Fatalf("Update failed: %v", err)
 	}
 
-	// Enter edit mode.
-	a.statusLine.SetEditMode(true)
-
-	// Type new name via handleKey (which delegates to statusLine.HandleKeyPress).
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'N'})
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'e'})
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'w'})
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'N'})
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'a'})
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'm'})
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'e'})
-
-	if a.statusLine.EditBuffer() != "NewName" {
-		t.Errorf("expected editBuffer 'NewName', got %q", a.statusLine.EditBuffer())
+	// Open rename dialog via 'n' key.
+	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
+	if a.state != StateRename {
+		t.Fatalf("expected StateRename, got %d", a.state)
+	}
+	if a.renameDialog == nil {
+		t.Fatal("expected renameDialog to be non-nil")
 	}
 
-	// Confirm with enter
-	a, _ = a.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	// Simulate successful rename via action handler.
+	a, _ = a.handleRenameAction(ActionSetDisplayName{Name: "NewName"})
 
 	if a.statusLine.displayName != "NewName" {
 		t.Errorf("expected display name 'NewName', got %q", a.statusLine.displayName)
 	}
-	if a.statusLine.editMode {
-		t.Error("expected edit mode to be false after confirm")
+	if a.state != StatePeerList {
+		t.Errorf("expected StatePeerList after rename, got %d", a.state)
 	}
 }
 
@@ -1258,25 +1217,32 @@ func TestJoinCreateRoomCloseFlow(t *testing.T) {
 
 // === Focus gating tests ===
 
-func TestApp_HandleKey_N_EntersEditMode(t *testing.T) {
+func TestApp_HandleKey_N_OpensRenameDialog(t *testing.T) {
 	a := NewApp()
 	a.statusLine.SetDisplayName("OldName")
 
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
 
-	if !a.statusLine.EditMode() {
-		t.Error("expected edit mode to be true after pressing n")
+	if a.state != StateRename {
+		t.Errorf("expected StateRename after pressing n, got %d", a.state)
+	}
+	if a.renameDialog == nil {
+		t.Error("expected renameDialog to be non-nil after pressing n")
 	}
 }
 
-func TestApp_HandleKey_N_NoOpInEditMode(t *testing.T) {
+func TestApp_HandleKey_N_IgnoredWhenNotPeerList(t *testing.T) {
 	a := NewApp()
-	a.statusLine.SetEditMode(true)
-	// In edit mode, 'n' is typed into the buffer, not processed as a command.
+	a.state = StateFilePicker
+	a.focus = FocusDialog
+
 	a, _ = a.handleKey(tea.KeyPressMsg{Code: 'n'})
 
-	if a.statusLine.EditBuffer() != "n" {
-		t.Errorf("expected 'n' in edit buffer, got %q", a.statusLine.EditBuffer())
+	if a.state != StateFilePicker {
+		t.Errorf("expected state unchanged, got %d", a.state)
+	}
+	if a.renameDialog != nil {
+		t.Error("expected renameDialog to remain nil when not in peer list")
 	}
 }
 

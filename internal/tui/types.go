@@ -18,6 +18,7 @@ const (
 	StateTextSend
 	StateTextReceive
 	StatePairedDevices
+	StateRename
 )
 
 // Peer represents a discovered PairDrop peer.
