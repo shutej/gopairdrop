@@ -1148,57 +1148,57 @@ func (a *App) View() tea.View {
 
 	switch a.state {
 	case StatePeerList:
-		content = a.viewPeerList()
+		content = DrawCenter(a.viewPeerList(), a.width, a.height)
 	case StatePairing:
 		if a.devicePairing != nil {
 			content = DrawCenter(a.devicePairing.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StateFilePicker:
 		if a.filePicker != nil {
 			content = DrawCenter(a.filePicker.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StateTransferRequest:
 		if a.transferRequest != nil {
 			content = DrawCenter(a.transferRequest.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StateTransferProgress:
 		if a.transferProgress != nil {
 			content = DrawCenter(a.transferProgress.Render(a.width), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StateTransferComplete:
 		if a.transferComplete != nil {
 			content = DrawCenter(a.transferComplete.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StateTextSend:
 		if a.textSend != nil {
 			content = DrawCenter(a.textSend.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StateTextReceive:
 		if a.textReceive != nil {
 			content = DrawCenter(a.textReceive.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	case StatePairedDevices:
 		if a.pairedDevices != nil {
 			content = DrawCenter(a.pairedDevices.Render(a.width, a.height), a.width, a.height)
 		} else {
-			content = a.viewPeerList()
+			content = DrawCenter(a.viewPeerList(), a.width, a.height)
 		}
 	default:
-		content = a.viewPeerList()
+		content = DrawCenter(a.viewPeerList(), a.width, a.height)
 	}
 
 	// Render help footer.
