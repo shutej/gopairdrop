@@ -226,6 +226,13 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	// goroutine mutates the map.
 	var peerNamesMu sync.RWMutex
 	peerNames := make(map[string]pairdrop.PeerName)
+
+	// Track our own display name so we can send it to newly connected peers,
+	// matching the reference PairDrop client's _onPeerConnected behavior.
+	// Protected by selfDNMu because it is read from WebRTC goroutines
+	// (OnPeerConnected) and written from the event-loop goroutine.
+	var selfDNMu sync.RWMutex
+	var selfDisplayName string
 	resolveName := func(peerID string) string {
 		peerNamesMu.RLock()
 		defer peerNamesMu.RUnlock()
@@ -237,9 +244,31 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 
 	// Create PeerManager with all callbacks set upfront to avoid data races.
 	// These callbacks are immutable once the PeerManager is constructed.
-	pm := pairdrop.NewPeerManager(client, logger, pairdrop.PeerCallbacks{
+	// Declare pm first so the OnPeerConnected closure can capture it.
+	var pm *pairdrop.PeerManager
+	pm = pairdrop.NewPeerManager(client, logger, pairdrop.PeerCallbacks{
 		OnDataReceived: func(peerID string, data []byte, isString bool) {
 			tm.HandleDataMessage(peerID, data, isString)
+		},
+		// When a WebRTC data channel opens to a new peer, send our current
+		// display name. This matches the reference PairDrop client's
+		// _onPeerConnected → _notifyPeerDisplayNameChanged behavior and
+		// ensures peers that join after a rename see the updated name.
+		OnPeerConnected: func(peerID string) {
+			selfDNMu.RLock()
+			dn := selfDisplayName
+			selfDNMu.RUnlock()
+			if dn == "" {
+				return
+			}
+			conn := pm.GetPeerConn(peerID)
+			if conn == nil {
+				return
+			}
+			tm.SetConnection(conn)
+			if err := tm.SendDisplayName(dn); err != nil {
+				logger.Warn("failed to send display name to new peer", "peer", peerID, "error", err)
+			}
 		},
 	})
 	defer pm.Close()
@@ -466,8 +495,12 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 
 	// Wire OnChangeDisplayName to send to all peers over WebRTC data channels,
 	// matching the web client behavior (PeersManager._notifyPeersDisplayNameChanged).
-	// Also sends to the server for local confirmation.
+	// Also sends to the server for local confirmation, and updates the local
+	// selfDisplayName so that future peer connections receive the new name.
 	app.OnChangeDisplayName = func(name string) {
+		selfDNMu.Lock()
+		selfDisplayName = name
+		selfDNMu.Unlock()
 		if err := client.SendDisplayNameChanged(name); err != nil {
 			logger.Warn("failed to change display name", "error", err)
 			app.AddMessage(tui.RoleError, "Failed to change display name: %v", err)
@@ -487,7 +520,7 @@ func bridgeEvents(app *tui.App, client *pairdrop.Client, store pairdrop.PairedDe
 	// Run the event loop with automatic reconnection on disconnect.
 	attempt := 0
 	for {
-		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, &peerNamesMu, peerNames, resolveName, flagName, flagRoom)
+		disconnected := runEventLoop(app, client, store, logger, pm, tm, active, &peerNamesMu, peerNames, &selfDNMu, &selfDisplayName, resolveName, flagName, flagRoom)
 		if !disconnected {
 			// Intentional close (user quit or client.Close() called).
 			return
@@ -550,6 +583,8 @@ func runEventLoop(
 	active *transferState,
 	peerNamesMu *sync.RWMutex,
 	peerNames map[string]pairdrop.PeerName,
+	selfDNMu *sync.RWMutex,
+	selfDisplayName *string,
 	resolveName func(string) string,
 	flagName, flagRoom string,
 ) (disconnected bool) {
@@ -574,6 +609,12 @@ func runEventLoop(
 	for {
 		select {
 		case dn := <-events.DisplayName:
+			// Store the server-assigned display name so we can send it
+			// to peers that connect later (see OnPeerConnected).
+			selfDNMu.Lock()
+			*selfDisplayName = dn.DisplayName
+			selfDNMu.Unlock()
+
 			app.Send(tui.DisplayNameMsg{
 				DisplayName: dn.DisplayName,
 				DeviceName:  dn.DeviceName,
@@ -589,6 +630,9 @@ func runEventLoop(
 			// Sent after JoinIPRoom so the server has initialized the client's
 			// room membership before processing the name change.
 			if flagName != "" {
+				selfDNMu.Lock()
+				*selfDisplayName = flagName
+				selfDNMu.Unlock()
 				if err := client.SendDisplayNameChanged(flagName); err != nil {
 					logger.Warn("failed to set display name from flag", "error", err)
 				}
